@@ -59,7 +59,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   const { data: ws } = await db.from("workspaces").select("id").eq("slug", f.workspace).maybeSingle();
   if (!ws) return Response.json({ error: "Unknown workspace" }, { status: 404, headers: cors });
 
-  const { data: hf } = await db.from("hosted_forms").select("id,tags,submissions").eq("workspace_id", ws.id).eq("slug", slug).maybeSingle();
+  // Only active hosted forms may create or update contacts or fire automations.
+  // Fail closed on database errors rather than accepting an unverified form.
+  const { data: hf, error: formError } = await db.from("hosted_forms")
+    .select("id,tags,submissions")
+    .eq("workspace_id", ws.id)
+    .eq("slug", slug)
+    .eq("active", true)
+    .maybeSingle();
+  if (formError) return Response.json({ error: "Form unavailable" }, { status: 503, headers: cors });
+  if (!hf) return Response.json({ error: "Form not found or inactive" }, { status: 404, headers: cors });
   let q = db.from("contacts").select("id").eq("workspace_id", ws.id);
   // Escape LIKE wildcards so an email such as "%@" cannot match other contacts.
   q = f.email ? q.ilike("email", f.email.replace(/[\\%_]/g, (c) => `\\${c}`)) : q.eq("phone", phone!);
