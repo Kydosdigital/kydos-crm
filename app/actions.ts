@@ -11,6 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { fireTrigger } from "@/lib/automation";
 import { sendMetaEvent } from "@/lib/capi";
 import { logActivity } from "@/lib/log";
+import { validTaskAssignee } from "@/lib/task-assignee";
 
 const s = (fd: FormData, k: string) => (String(fd.get(k) ?? "").trim() || null);
 
@@ -716,7 +717,10 @@ export async function deleteSnippet(fd: FormData) {
 // ───────── Task board ─────────
 export async function assignTask(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("tasks").update({ assigned_to: String(fd.get("user_id")) || null }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  const userId = String(fd.get("user_id") ?? "").trim();
+  if (!await validTaskAssignee(ws.id, userId)) redirect("/tasks?error=" + encodeURIComponent("Choose a staff member of this workspace"));
+  const { data, error } = await (await supabaseServer()).from("tasks").update({ assigned_to: userId || null }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).select("id").maybeSingle();
+  if (error || !data) redirect("/tasks?error=" + encodeURIComponent("Could not assign task. Please try again"));
   revalidatePath("/tasks");
 }
 export async function toggleTaskBoard(fd: FormData) {
