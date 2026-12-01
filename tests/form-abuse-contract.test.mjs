@@ -39,3 +39,15 @@ test("existing-contact custom-field updates remain workspace scoped", () => {
 test("duplicate contact custom-field read is scoped to the same workspace", () => {
   assert.match(route, /\.from\("contacts"\)\.select\("custom"\)\.eq\("workspace_id", ws\.id\)\.eq\("id", contactId\)\.single\(\)/);
 });
+
+test("unknown, inactive or unverified hosted forms fail closed before contact writes or triggers", () => {
+  const formLookup = route.indexOf('.from("hosted_forms")');
+  const firstContactLookup = route.indexOf('.from("contacts")');
+  const formCheck = route.indexOf('if (!hf) return Response.json({ error: "Form not found or inactive" }');
+  const errorCheck = route.indexOf('if (formError) return Response.json({ error: "Form unavailable" }');
+  assert.ok(formLookup >= 0 && firstContactLookup > formLookup, "form must be checked before contact access");
+  assert.ok(formCheck > formLookup && formCheck < firstContactLookup, "inactive forms must stop before saving any contact");
+  assert.ok(errorCheck > formLookup && errorCheck < firstContactLookup, "form lookup error must fail closed");
+  assert.match(route.slice(formLookup, firstContactLookup), /\.eq\("active", true\)/);
+  assert.ok(route.indexOf('fireTrigger(') > formCheck, "no automation trigger may precede the form check");
+});
