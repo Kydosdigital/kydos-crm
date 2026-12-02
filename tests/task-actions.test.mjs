@@ -73,7 +73,8 @@ function harness(role = "member", options = {}) {
   }
   mocks["@/lib/workspace"] = load("../lib/workspace.ts");
   mocks["@/lib/task-assignee"] = load("../lib/task-assignee.ts");
-  return { state, create: load("../app/(app)/tasks/actions.ts").createBoardTask, assign: load("../app/actions.ts").assignTask };
+  const actions = load("../app/actions.ts");
+  return { state, create: load("../app/(app)/tasks/actions.ts").createBoardTask, assign: actions.assignTask, addContactTask: actions.addTask, toggle: actions.toggleTaskBoard };
 }
 
 function form(values = {}) {
@@ -159,4 +160,60 @@ test("assignment write errors are visible instead of falsely reporting success",
   const h = harness("member", { writeError: true });
   await assert.rejects(h.assign(form({ id: "local", user_id: assignee })), /Could not assign task/);
   assert.deepEqual(h.state.revalidated, []);
+});
+
+
+test("contact-linked task preserves London summer time in UTC", async () => {
+  const h = harness();
+  h.state.rows.push({ id: "qa-contact", workspace_id: workspace });
+  await h.addContactTask(form({ contact_id: "qa-contact", due_at: "2026-07-02T09:30" }));
+  assert.equal(h.state.rows.length, 2);
+  assert.equal(h.state.rows[1].due_at, "2026-07-02T08:30:00.000Z");
+  assert.equal(h.state.rows[1].contact_id, "qa-contact");
+  assert.deepEqual(h.state.revalidated, ["/contacts/qa-contact"]);
+});
+
+test("contact-linked task rejects nonexistent London DST time without inserting", async () => {
+  const h = harness();
+  h.state.rows.push({ id: "qa-contact", workspace_id: workspace });
+  await assert.rejects(h.addContactTask(form({ contact_id: "qa-contact", due_at: "2026-03-29T01:30" })), /clocks change/);
+  assert.equal(h.state.rows.length, 1);
+});
+
+test("contact-linked task reports failed inserts without claiming success", async () => {
+  const h = harness("member", { writeError: true });
+  h.state.rows.push({ id: "qa-contact", workspace_id: workspace });
+  await assert.rejects(h.addContactTask(form({ contact_id: "qa-contact" })), /Could not create task/);
+  assert.equal(h.state.rows.length, 1);
+  assert.deepEqual(h.state.revalidated, []);
+});
+
+test("completed standalone tasks can be reopened through workspace-scoped board action", async () => {
+  const h = harness();
+  h.state.rows.push({ id: "standalone", workspace_id: workspace, contact_id: null, done: true });
+  await h.toggle(form({ id: "standalone", done: "false" }));
+  assert.equal(h.state.rows[0].done, false);
+  assert.deepEqual(h.state.revalidated, ["/tasks"]);
+});
+
+test("task completion cannot modify a different workspace task", async () => {
+  const h = harness();
+  h.state.rows.push({ id: "foreign", workspace_id: otherWorkspace, contact_id: null, done: true });
+  await assert.rejects(h.toggle(form({ id: "foreign", done: "false" })), /Could not update task/);
+  assert.equal(h.state.rows[0].done, true);
+});
+
+test("read-only clients cannot reopen completed tasks", async () => {
+  const h = harness("client");
+  h.state.rows.push({ id: "local", workspace_id: workspace, done: true });
+  await assert.rejects(h.toggle(form({ id: "local", done: "false" })), /view only/);
+  assert.equal(h.state.rows[0].done, true);
+});
+
+test("task board offers a staff-only completed task reopen control", () => {
+  const page = readFileSync(new URL("../app/(app)/tasks/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /\.eq\("workspace_id", ws\.id\)\.eq\("done", true\)/);
+  assert.match(page, /role !== "client" && \(completedTasks \?\? \[\]\)\.length > 0/);
+  assert.match(page, /name="done" value="false"/);
+  assert.match(page, /Recently completed tasks/);
 });
