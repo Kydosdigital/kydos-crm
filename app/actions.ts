@@ -25,8 +25,18 @@ async function contactInWorkspace(db: Awaited<ReturnType<typeof supabaseServer>>
 // ───────── Auth & workspaces ─────────
 export async function login(fd: FormData) {
   const db = await supabaseServer();
-  const { error } = await db.auth.signInWithPassword({ email: String(fd.get("email")), password: String(fd.get("password")) });
-  if (error) redirect("/login?error=" + encodeURIComponent(error.message));
+  const email = String(fd.get("email") ?? "").trim().toLowerCase();
+  const password = String(fd.get("password") ?? "");
+  if (!email || !password) redirect("/login?error=invalid");
+  const { data, error } = await db.auth.signInWithPassword({ email, password });
+  if (error || !data.user) {
+    if (error?.code === "email_not_confirmed") redirect("/login?error=verify");
+    if (error?.status === 429) redirect("/login?error=limited");
+    redirect("/login?error=invalid");
+  }
+  const { data: member, error: memberError } = await db.from("workspace_members")
+    .select("workspace_id").eq("user_id", data.user.id).limit(1);
+  if (memberError || !member?.length) redirect("/onboarding");
   redirect("/contacts");
 }
 
@@ -46,9 +56,35 @@ export async function requestAccess(fd: FormData) {
   redirect("/signup?sent=1");
 }
 export async function setPassword(fd: FormData) {
+  const password = String(fd.get("password") ?? "");
+  const confirmation = String(fd.get("confirm_password") ?? "");
+  if (password.length < 10 || password.length > 128)
+    redirect("/set-password?error=password");
+  if (password !== confirmation)
+    redirect("/set-password?error=mismatch");
+
   const db = await supabaseServer();
-  const { error } = await db.auth.updateUser({ password: String(fd.get("password")) });
-  if (error) redirect("/set-password?error=" + encodeURIComponent(error.message));
+  // Recovery links establish a real Supabase session. Never update a password
+  // based solely on a guessed user ID or an untrusted email form field.
+  const { data: { user }, error: authError } = await db.auth.getUser();
+  if (authError || !user) redirect("/login?error=invalid");
+
+  let updateFailed = false;
+  try {
+    const { error } = await db.auth.updateUser({ password });
+    updateFailed = Boolean(error);
+  } catch {
+    updateFailed = true;
+  }
+  // Redirect after the provider call, never inside a catch that could swallow
+  // Next.js redirect's internal control-flow exception.
+  if (updateFailed) redirect("/set-password?error=unavailable");
+
+  // A verified newly registered account can reset its password without being
+  // granted business access. It must land on access-pending, not a CRM tenant.
+  const { data: memberships, error: membershipError } = await db.from("workspace_members")
+    .select("workspace_id").eq("user_id", user.id).limit(1);
+  if (membershipError || !memberships?.length) redirect("/onboarding");
   redirect("/contacts");
 }
 
@@ -58,6 +94,9 @@ export async function logout() {
 }
 
 export async function createWorkspace(fd: FormData) {
+  // Do not let a newly registered, unassigned account create its own tenant.
+  // Database-level EXECUTE grants must also be restricted before release.
+  await requireAdmin();
   const db = await supabaseServer();
   const name = s(fd, "name")!;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
