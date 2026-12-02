@@ -105,3 +105,19 @@ test("password reset form confirms password and never renders untrusted error te
   assert.match(form, /ERRORS\[error\] \?\? ERRORS\.unavailable/);
   assert.doesNotMatch(form, /<Alert tone="danger">\{error\}<\/Alert>/);
 });
+
+
+test("integration preserves the existing production task actions", () => {
+  const actions = read("app/actions.ts");
+  const board = read("app/(app)/tasks/actions.ts");
+  assert.match(actions, /import \{ taskDueAt \} from "@\/lib\/task-dates"/);
+  assert.match(actions, /export async function addTask\(fd: FormData\)/);
+  assert.match(actions, /export async function toggleTaskBoard\(fd: FormData\)/);
+  assert.match(actions, /export async function assignTask\(fd: FormData\)/);
+  assert.match(board, /export async function createBoardTask\(fd: FormData\)/);
+});
+
+test("main CI runs Auth, contact, form and task regressions together", () => {
+  const workflow = read(".github/workflows/ci.yml");
+  assert.match(workflow, /node --test tests\/\*\.test\.mjs/);
+});
