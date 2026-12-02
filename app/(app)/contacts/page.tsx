@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireWorkspace } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { createContact, bulkTag, bulkEnrol, bulkDelete } from "../../actions";
@@ -7,35 +8,40 @@ import { BulkBar } from "@/components/ui/bulk-bar";
 import { ArrowDown, ArrowUp, Download, Search, Upload, UserPlus, Users, X } from "lucide-react";
 import { Alert, Avatar, Badge, EmptyState, Field, Page, PageHeader, TableCard, dateOnly, personName } from "@/components/ui";
 import { Modal } from "@/components/ui/modal";
+import { contactPage, contactSearchOrFilter, normaliseContactSearch, normaliseContactTag } from "@/lib/contact-search";
 
 export default async function Contacts({ searchParams }: { searchParams: Promise<{ q?: string; tag?: string; error?: string; done?: string; sort?: string; dir?: string; page?: string }> }) {
   const { q, tag, error, done, sort, dir, page } = await searchParams;
+  const term = normaliseContactSearch(q);
+  const safeTag = normaliseContactTag(tag);
   const { ws } = await requireWorkspace();
   const db = await supabaseServer();
   const SIZE = 50;
-  const pg = Math.max(1, Number(page) || 1);
+  const pg = contactPage(page);
   const col = ({ name: "first_name", email: "email", added: "created_at" } as Record<string, string>)[sort ?? "added"] ?? "created_at";
   const asc = dir === "asc" || (dir === undefined && col !== "created_at");
   let query = db.from("contacts").select("*", { count: "exact" }).eq("workspace_id", ws.id).order(col, { ascending: asc, nullsFirst: false }).range((pg - 1) * SIZE, pg * SIZE - 1);
-  if (q) query = query.or(`first_name.ilike.%${q.replace(/[,()%]/g, " ")}%,last_name.ilike.%${q.replace(/[,()%]/g, " ")}%,email.ilike.%${q.replace(/[,()%]/g, " ")}%,phone.ilike.%${q.replace(/[,()%]/g, " ")}%,company.ilike.%${q.replace(/[,()%]/g, " ")}%`);
-  if (tag) query = query.contains("tags", [tag]);
-  const [{ data: contacts, count }, { data: autos }, role] = await Promise.all([
+  const searchFilter = contactSearchOrFilter(term);
+  if (searchFilter) query = query.or(searchFilter);
+  if (safeTag) query = query.contains("tags", [safeTag]);
+  const [{ data: contacts, count, error: contactsError }, { data: autos }, role] = await Promise.all([
     query,
     db.from("automations").select("id,name").eq("workspace_id", ws.id).eq("active", true).order("name"),
     currentRole(ws.id),
   ]);
-  const total = count ?? 0;
+  const total = contactsError ? 0 : count ?? 0;
   const pages = Math.max(1, Math.ceil(total / SIZE));
-  const keep = new URLSearchParams(); if (q) keep.set("q", q); if (tag) keep.set("tag", tag);
+  const keep = new URLSearchParams(); if (term) keep.set("q", term); if (safeTag) keep.set("tag", safeTag);
   const link = (o: Record<string, string>) => { const p = new URLSearchParams(keep); for (const [k, v] of Object.entries(o)) p.set(k, v); return `/contacts?${p}`; };
+  if (!contactsError && pg > pages) redirect(link({ ...(sort ? { sort } : {}), ...(dir ? { dir } : {}), page: String(pages) }));
   const head = (key: string, label: string) => {
     const on = (sort ?? "added") === key;
     const next = on ? (asc ? "desc" : "asc") : key === "added" ? "desc" : "asc";
     return <th aria-sort={on ? (asc ? "ascending" : "descending") : undefined}><Link href={link({ sort: key, dir: next })} className="inline-flex items-center gap-1 hover:text-ink">{label}{on && (asc ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />)}</Link></th>;
   };
 
-  const rows = contacts ?? [];
-  const filtered = !!(q || tag);
+  const rows = contactsError ? [] : contacts ?? [];
+  const filtered = !!(term || safeTag);
 
   return (
     <Page>
@@ -61,13 +67,14 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
         </>}
       />
       {error && <Alert tone="danger">{error}</Alert>}
+      {contactsError && <Alert tone="danger">Could not load contacts. Please try again.</Alert>}
       {done && <Alert tone="success">{done}</Alert>}
       <form className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative w-80">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" aria-hidden />
-          <input name="q" defaultValue={q} placeholder="Search name, email, phone, company" aria-label="Search contacts" className="input !pl-8" />
+          <input name="q" defaultValue={term} maxLength={100} placeholder="Search name, email, phone, company" aria-label="Search contacts" className="input !pl-8" />
         </div>
-        <input name="tag" defaultValue={tag} placeholder="Tag" aria-label="Filter by tag" className="input !w-40" />
+        <input name="tag" defaultValue={safeTag} maxLength={80} placeholder="Tag" aria-label="Filter by tag" className="input !w-40" />
         <button className="btn btn-secondary">Filter</button>
         {filtered && <Link href="/contacts" className="btn btn-ghost"><X aria-hidden />Clear</Link>}
       </form>
@@ -100,7 +107,7 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
             })}
           </tbody>
         </table>
-        {rows.length === 0 && (
+        {!contactsError && rows.length === 0 && (
           <EmptyState icon={Users} title={filtered ? "No contacts match that filter" : "No contacts yet"}>
             {filtered ? "Try a different search or clear the filter." : "Add your first contact, or import a CSV to bring everyone across in one go."}
           </EmptyState>
