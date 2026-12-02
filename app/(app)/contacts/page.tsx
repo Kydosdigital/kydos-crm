@@ -30,7 +30,8 @@ export default async function Contacts({ searchParams }: { searchParams: Promise
     currentRole(ws.id),
   ]);
   const total = contactsError ? 0 : count ?? 0;
-  const pages = Math.max(1, Math.ceil(total / SIZE));
+  // Keep page navigation within the same 10,000-page cap enforced by contactPage().
+  const pages = Math.min(10_000, Math.max(1, Math.ceil(total / SIZE)));
   const keep = new URLSearchParams(); if (term) keep.set("q", term); if (safeTag) keep.set("tag", safeTag);
   const link = (o: Record<string, string>) => { const p = new URLSearchParams(keep); for (const [k, v] of Object.entries(o)) p.set(k, v); return `/contacts?${p}`; };
   if (!contactsError && pg > pages) redirect(link({ ...(sort ? { sort } : {}), ...(dir ? { dir } : {}), page: String(pages) }));
