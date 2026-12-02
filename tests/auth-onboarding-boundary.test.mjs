@@ -121,3 +121,14 @@ test("main CI runs Auth, contact, form and task regressions together", () => {
   const workflow = read(".github/workflows/ci.yml");
   assert.match(workflow, /node --test tests\/\*\.test\.mjs/);
 });
+
+
+test("re-inviting a teammate cannot overwrite an existing owner or staff role", () => {
+  const actions = read("app/actions.ts");
+  const invite = actions.match(/export async function inviteMember\(fd: FormData\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(invite);
+  assert.match(invite, /await requireAdmin\(\)/);
+  assert.match(invite, /onConflict: "workspace_id,user_id", ignoreDuplicates: true/);
+  assert.match(invite, /if \(membershipError\) redirect/);
+  assert.doesNotMatch(invite, /invited \$\{email\} as \$\{role\}/);
+});
