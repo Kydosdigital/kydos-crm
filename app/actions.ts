@@ -731,8 +731,14 @@ export async function inviteMember(fd: FormData) {
   const sent = await (await import("@/lib/authmail")).sendAuthLink(email, "invite", ws.id);
   const userId = sent.ok ? sent.userId : undefined;
   if (!userId) redirect("/team?error=" + encodeURIComponent(sent.ok ? "Could not invite that email" : sent.error));
-  await admin.from("workspace_members").upsert({ workspace_id: ws.id, user_id: userId, role }, { onConflict: "workspace_id,user_id" });
-  await logActivity(ws.id, "user", `invited ${email} as ${role}`, "team");
+  // Re-sending an invitation must never silently change an existing user's
+  // role, especially an owner. Role edits require their own authorised action.
+  const { error: membershipError } = await admin.from("workspace_members").upsert(
+    { workspace_id: ws.id, user_id: userId, role },
+    { onConflict: "workspace_id,user_id", ignoreDuplicates: true },
+  );
+  if (membershipError) redirect("/team?error=" + encodeURIComponent("Could not add this person to the team. Please try again."));
+  await logActivity(ws.id, "user", `invited ${email}`, "team");
   redirect("/team?done=1");
 }
 export async function removeMember(fd: FormData) {
