@@ -73,3 +73,35 @@ test("database workspace creation independently enforces an existing admin role"
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.create_workspace\(text, text\) FROM PUBLIC, anon/);
   assert.doesNotMatch(sql, /wm\.role IN \([^)]*'client'/);
 });
+
+
+test("password reset validates server-side length and confirmation before provider update", () => {
+  const actions = read("app/actions.ts");
+  const match = actions.match(/export async function setPassword\(fd: FormData\) \{([\s\S]*?)\n\}/);
+  assert.ok(match, "setPassword action must exist");
+  const body = match[1];
+  assert.match(body, /password\.length < 10 \|\| password\.length > 128/);
+  assert.match(body, /password !== confirmation/);
+  assert.ok(body.indexOf("password !== confirmation") < body.indexOf("updateUser({ password })"));
+  assert.match(body, /db\.auth\.getUser\(\)/);
+  assert.ok(body.indexOf("db.auth.getUser()") < body.indexOf("updateUser({ password })"));
+});
+
+test("password reset never exposes provider messages or elevates an unassigned account", () => {
+  const actions = read("app/actions.ts");
+  const body = actions.match(/export async function setPassword\(fd: FormData\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(body);
+  assert.doesNotMatch(body, /error\.message|user_metadata|role:\s*["']owner["']/);
+  assert.match(body, /if \(updateFailed\) redirect\("\/set-password\?error=unavailable"\)/);
+  assert.match(body, /\.from\("workspace_members"\)/);
+  assert.match(body, /\.eq\("user_id", user\.id\)/);
+  assert.match(body, /if \(membershipError \|\| !memberships\?\.length\) redirect\("\/onboarding"\)/);
+});
+
+test("password reset form confirms password and never renders untrusted error text", () => {
+  const form = read("app/set-password/page.tsx");
+  assert.match(form, /name="password"[^>]*minLength=\{10\} maxLength=\{128\}/);
+  assert.match(form, /name="confirm_password"[^>]*minLength=\{10\} maxLength=\{128\}/);
+  assert.match(form, /ERRORS\[error\] \?\? ERRORS\.unavailable/);
+  assert.doesNotMatch(form, /<Alert tone="danger">\{error\}<\/Alert>/);
+});
