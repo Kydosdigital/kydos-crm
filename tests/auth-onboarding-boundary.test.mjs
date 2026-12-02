@@ -132,3 +132,23 @@ test("re-inviting a teammate cannot overwrite an existing owner or staff role", 
   assert.match(invite, /if \(membershipError\) redirect/);
   assert.doesNotMatch(invite, /invited \$\{email\} as \$\{role\}/);
 });
+
+
+test("unassigned existing accounts can request recovery using a platform sender", () => {
+  const mail = read("lib/authmail.ts");
+  assert.match(mail, /const existing = await findExistingUser\(email\)/);
+  assert.match(mail, /if \(!existing && kind !== "invite"\)/);
+  assert.match(mail, /if \(memberships\.length\)/);
+  assert.match(mail, /if \(!ws\) \{/);
+  assert.match(mail, /\.eq\("slug", "kydos-digital"\)\.maybeSingle\(\)/);
+  assert.match(mail, /ws = platform as Workspace/);
+  assert.doesNotMatch(mail, /membership_missing/);
+  assert.match(mail, /kind === "reset" \? "recovery" : "magiclink"/);
+});
+
+test("account recovery never adds team membership or workspace roles", () => {
+  const mail = read("lib/authmail.ts");
+  assert.doesNotMatch(mail, /\.from\("workspace_members"\)\.(?:insert|upsert|update)/);
+  assert.doesNotMatch(mail, /db\.rpc\("create_workspace"/);
+  assert.match(mail, /if \(!process\.env\.RESEND_API_KEY \|\| !urlBase\)/);
+});
