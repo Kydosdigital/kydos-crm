@@ -63,7 +63,7 @@ test("workspace creation server action requires existing admin membership", () =
 });
 
 test("database workspace creation independently enforces an existing admin role", () => {
-  const sql = read("supabase/migrations/20261121150000_kd026_create_workspace_admin_guard.sql");
+  const sql = read("supabase/migrations/20261202080858_kd026_create_workspace_admin_guard_live_20261202.sql");
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.create_workspace\(p_name text, p_slug text\)/);
   assert.match(sql, /SECURITY DEFINER/);
   assert.match(sql, /actor := auth\.uid\(\)/);
