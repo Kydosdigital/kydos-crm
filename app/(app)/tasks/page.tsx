@@ -78,7 +78,8 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
           </h2>
           <ul className="mt-3 flex flex-col gap-2">
             {(completedTasks ?? []).map((t) => {
-              const c = t.contacts as { id: string; first_name: string | null; last_name: string | null; email: string | null } | null;
+              const raw = Array.isArray(t.contacts) ? t.contacts[0] : t.contacts;
+              const c = raw as { id: string; first_name: string | null; last_name: string | null; email: string | null } | null | undefined;
               return (
                 <li key={t.id} className="card flex flex-wrap items-center justify-between gap-3 p-3">
                   <div className="flex min-w-0 flex-col gap-1">
