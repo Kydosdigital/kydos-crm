@@ -35,3 +35,10 @@ test("export retains authentication and client role restrictions", () => {
   assert.match(exportRoute, /currentRole\(active\.id\)\) === "client"/);
   assert.match(exportRoute, /return new Response\("Not available to client logins", \{ status: 403 \}\)/);
 });
+
+
+test("contact page caps pagination navigation to the enforced 10,000-page limit", () => {
+  assert.match(page, /const pages = Math\.min\(10_000, Math\.max\(1, Math\.ceil\(total \/ SIZE\)\)\)/);
+  assert.match(page, /pg > pages\) redirect/);
+  assert.match(page, /pg < pages && <Link/);
+});
