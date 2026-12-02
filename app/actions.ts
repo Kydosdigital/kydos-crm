@@ -54,9 +54,33 @@ export async function requestAccess(fd: FormData) {
   redirect("/signup?sent=1");
 }
 export async function setPassword(fd: FormData) {
+  const password = String(fd.get("password") ?? "");
+  const confirmation = String(fd.get("confirm_password") ?? "");
+  if (password.length < 10 || password.length > 128)
+    redirect("/set-password?error=password");
+  if (password !== confirmation)
+    redirect("/set-password?error=mismatch");
+
   const db = await supabaseServer();
-  const { error } = await db.auth.updateUser({ password: String(fd.get("password")) });
-  if (error) redirect("/set-password?error=" + encodeURIComponent(error.message));
+  // Recovery links establish a real Supabase session. Never update a password
+  // based solely on a guessed user ID or an untrusted email form field.
+  const { data: { user }, error: authError } = await db.auth.getUser();
+  if (authError || !user) redirect("/login?error=invalid");
+
+  try {
+    const { error } = await db.auth.updateUser({ password });
+    if (error) redirect("/set-password?error=unavailable");
+  } catch (error) {
+    // Next's redirect is a thrown control-flow signal. Keep it outside catch.
+    if (error instanceof Error && "digest" in error && String(error.digest).startsWith("NEXT_REDIRECT")) throw error;
+    redirect("/set-password?error=unavailable");
+  }
+
+  // A verified newly registered account can reset its password without being
+  // granted business access. It must land on access-pending, not a CRM tenant.
+  const { data: memberships, error: membershipError } = await db.from("workspace_members")
+    .select("workspace_id").eq("user_id", user.id).limit(1);
+  if (membershipError || !memberships?.length) redirect("/onboarding");
   redirect("/contacts");
 }
 
