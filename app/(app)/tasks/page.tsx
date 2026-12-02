@@ -17,8 +17,9 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
   const { ws } = await requireWorkspace();
   const role = await currentRole(ws.id);
   const db = await supabaseServer();
-  const [{ data: tasks }, { data: members }] = await Promise.all([
+  const [{ data: tasks }, { data: completedTasks }, { data: members }] = await Promise.all([
     db.from("tasks").select("*, contacts(id,first_name,last_name,email)").eq("workspace_id", ws.id).eq("done", false).order("due_at", { ascending: true, nullsFirst: false }).limit(300),
+    db.from("tasks").select("id,title,contacts(id,first_name,last_name,email)").eq("workspace_id", ws.id).eq("done", true).order("created_at", { ascending: false }).limit(100),
     supabaseAdmin().from("workspace_members").select("user_id,role").eq("workspace_id", ws.id),
   ]);
   const users = (await supabaseAdmin().auth.admin.listUsers({ page: 1, perPage: 1000 })).data.users;
@@ -70,6 +71,31 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
           </div>
         ))}
       </div>
+      {role !== "client" && (completedTasks ?? []).length > 0 && (
+        <section className="mt-6 rounded-[14px] border border-line bg-subtle/60 p-4" aria-labelledby="completed-tasks-title">
+          <h2 id="completed-tasks-title" className="text-[14px] font-semibold text-ink">
+            Recently completed tasks <span className="ml-1 rounded-full bg-surface px-1.5 text-xs font-medium text-muted">{completedTasks?.length ?? 0}</span>
+          </h2>
+          <ul className="mt-3 flex flex-col gap-2">
+            {(completedTasks ?? []).map((t) => {
+              const c = t.contacts as { id: string; first_name: string | null; last_name: string | null; email: string | null } | null;
+              return (
+                <li key={t.id} className="card flex flex-wrap items-center justify-between gap-3 p-3">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[13px] font-medium text-muted line-through">{t.title}</span>
+                    {c && <Link href={"/contacts/" + c.id} className="link text-xs">{[c.first_name, c.last_name].filter(Boolean).join(" ") || c.email}</Link>}
+                  </div>
+                  <form action={toggleTaskBoard}>
+                    <input type="hidden" name="id" value={t.id} />
+                    <input type="hidden" name="done" value="false" />
+                    <button className="btn btn-secondary btn-sm" aria-label={"Reopen " + t.title}>Reopen</button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
     </Page>
   );
 }
