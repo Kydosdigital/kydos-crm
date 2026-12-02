@@ -11,6 +11,8 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { fireTrigger } from "@/lib/automation";
 import { sendMetaEvent } from "@/lib/capi";
 import { logActivity } from "@/lib/log";
+import { validTaskAssignee } from "@/lib/task-assignee";
+import { taskDueAt } from "@/lib/task-dates";
 
 const s = (fd: FormData, k: string) => (String(fd.get(k) ?? "").trim() || null);
 
@@ -152,9 +154,16 @@ export async function addTask(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("contact_id"));
-  const due = s(fd, "due_at");
   if (!(await contactInWorkspace(db, ws.id, id))) return;
-  await db.from("tasks").insert({ workspace_id: ws.id, contact_id: id, title: s(fd, "title")!, due_at: due ? new Date(due).toISOString() : null });
+  const title = s(fd, "title");
+  if (!title || title.length > 240) redirect(`/contacts/${id}?error=` + encodeURIComponent("Enter a task title of up to 240 characters"));
+  let due_at: string | null;
+  try { due_at = taskDueAt(s(fd, "due_at") ?? ""); }
+  catch (error) {
+    redirect(`/contacts/${id}?error=` + encodeURIComponent(error instanceof Error ? error.message : "Choose a valid due date and time"));
+  }
+  const { error } = await db.from("tasks").insert({ workspace_id: ws.id, contact_id: id, title, due_at });
+  if (error) redirect(`/contacts/${id}?error=` + encodeURIComponent("Could not create task. Please try again"));
   revalidatePath(`/contacts/${id}`);
 }
 
@@ -716,12 +725,18 @@ export async function deleteSnippet(fd: FormData) {
 // ───────── Task board ─────────
 export async function assignTask(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("tasks").update({ assigned_to: String(fd.get("user_id")) || null }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  const userId = String(fd.get("user_id") ?? "").trim();
+  if (!await validTaskAssignee(ws.id, userId)) redirect("/tasks?error=" + encodeURIComponent("Choose a staff member of this workspace"));
+  const { data, error } = await (await supabaseServer()).from("tasks").update({ assigned_to: userId || null }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).select("id").maybeSingle();
+  if (error || !data) redirect("/tasks?error=" + encodeURIComponent("Could not assign task. Please try again"));
   revalidatePath("/tasks");
 }
 export async function toggleTaskBoard(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("tasks").update({ done: fd.get("done") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  const { data, error } = await (await supabaseServer()).from("tasks")
+    .update({ done: fd.get("done") === "true" })
+    .eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).select("id").maybeSingle();
+  if (error || !data) redirect("/tasks?error=" + encodeURIComponent("Could not update task. Please try again"));
   revalidatePath("/tasks");
 }
 
