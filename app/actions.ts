@@ -67,14 +67,16 @@ export async function setPassword(fd: FormData) {
   const { data: { user }, error: authError } = await db.auth.getUser();
   if (authError || !user) redirect("/login?error=invalid");
 
+  let updateFailed = false;
   try {
     const { error } = await db.auth.updateUser({ password });
-    if (error) redirect("/set-password?error=unavailable");
-  } catch (error) {
-    // Next's redirect is a thrown control-flow signal. Keep it outside catch.
-    if (error instanceof Error && "digest" in error && String(error.digest).startsWith("NEXT_REDIRECT")) throw error;
-    redirect("/set-password?error=unavailable");
+    updateFailed = Boolean(error);
+  } catch {
+    updateFailed = true;
   }
+  // Redirect after the provider call, never inside a catch that could swallow
+  // Next.js redirect's internal control-flow exception.
+  if (updateFailed) redirect("/set-password?error=unavailable");
 
   // A verified newly registered account can reset its password without being
   // granted business access. It must land on access-pending, not a CRM tenant.
