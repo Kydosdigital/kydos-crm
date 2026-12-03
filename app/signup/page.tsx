@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, MailCheck } from "lucide-react";
 import { createAccount } from "./actions";
+import { isSelfSignupEnabled } from "@/lib/signup-gate";
 import { AuthShell, PublicHeading } from "@/components/shell/public-shell";
 import { Alert, Field } from "@/components/ui";
 
@@ -21,7 +22,17 @@ export default async function Signup({
 
   return (
     <AuthShell>
-      {status === "check" ? (
+      {!isSelfSignupEnabled() ? (
+        <div>
+          <PublicHeading title="Team registration is being prepared">
+            Existing team members can still sign in with their email and password.
+            New account registration will open once confirmation emails and team access have passed release testing.
+          </PublicHeading>
+          <Link href="/login" className="btn btn-primary btn-lg mt-4 w-full">
+            Go to sign in <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        </div>
+      ) : status === "check" ? (
         <div>
           <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-full bg-success-bg text-success-ink">
             <MailCheck className="h-6 w-6" aria-hidden />
