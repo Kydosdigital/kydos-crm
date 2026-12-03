@@ -152,3 +152,20 @@ test("account recovery never adds team membership or workspace roles", () => {
   assert.doesNotMatch(mail, /db\.rpc\("create_workspace"/);
   assert.match(mail, /if \(!process\.env\.RESEND_API_KEY \|\| !urlBase\)/);
 });
+
+
+test("public signup is default-closed and can only be explicitly enabled server-side", () => {
+  const gate = read("lib/signup-gate.ts");
+  assert.match(gate, /process\.env\.KYDOS_SELF_SIGNUP_ENABLED === "true"/);
+  assert.doesNotMatch(gate, /NEXT_PUBLIC_/);
+  const action = read("app/signup/actions.ts");
+  const page = read("app/signup/page.tsx");
+  assert.match(action, /import \{ isSelfSignupEnabled \} from "@\/lib\/signup-gate"/);
+  assert.match(page, /import \{ isSelfSignupEnabled \} from "@\/lib\/signup-gate"/);
+  assert.match(page, /!isSelfSignupEnabled\(\)/);
+  const inside = action.match(/export async function createAccount\(form: FormData\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(inside);
+  const blocked = inside.indexOf('if (!isSelfSignupEnabled()) redirect("/signup?status=closed")');
+  const provider = inside.indexOf("supabase.auth.signUp({");
+  assert.ok(blocked >= 0 && blocked < provider, "registration gate must run before any Auth signup call");
+});
