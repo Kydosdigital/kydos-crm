@@ -2,10 +2,13 @@
 
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
+import { isSelfSignupEnabled } from "@/lib/signup-gate";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function createAccount(form: FormData) {
+  // Deny direct Server Action submissions too, not just the page form.
+  if (!isSelfSignupEnabled()) redirect("/signup?status=closed");
   // Keep credentials in the server action. Never put passwords in query strings,
   // logs, user_metadata or emails.
   const name = String(form.get("name") ?? "").trim().replace(/\s+/g, " ");
