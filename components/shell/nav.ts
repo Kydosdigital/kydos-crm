@@ -41,6 +41,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/calendar", label: "Social Planner", icon: CalendarDays, keywords: "social posts approval" },
       { href: "/media", label: "Media library", icon: FileText, keywords: "storage upload images videos" },
+      { href: "/social-accounts", label: "Social accounts", icon: Plug, keywords: "facebook instagram linkedin publishing connections" },
     ],
   },
   {
