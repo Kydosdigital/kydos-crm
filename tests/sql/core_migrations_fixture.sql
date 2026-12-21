@@ -22,3 +22,9 @@ insert into automation_runs(id,workspace_id,automation_id,contact_id,next_run_at
  ('40000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002',now()-interval '1 minute');
 
 create table public.scheduled_sends(id uuid primary key default gen_random_uuid(),status text not null default 'scheduled' check(status in ('scheduled','sending','sent','cancelled')));
+
+alter table public.automation_runs alter column id set default gen_random_uuid();
+alter table public.automation_runs add column context jsonb not null default '{}';
+create table public.bookings(id uuid primary key,workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id));
+insert into public.automations values('30000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000001',true),('30000000-0000-0000-0000-000000000004','10000000-0000-0000-0000-000000000001',true);
+insert into public.bookings values('80000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001'),('80000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001'),('80000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002');

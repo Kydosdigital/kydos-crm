@@ -4,6 +4,7 @@ import { render as baseRender, sendEmail, sendSms, unsubToken } from "./messagin
 import { createHmac } from "crypto";
 import { notifyOwner } from "./notify";
 import { sendWhatsAppTemplate } from "./whatsapp";
+import { enrolAutomationOnce } from "./automationEnrolment";
 
 /** Next weekday (Mon to Fri) at the given hour, London time. */
 function nextWeekdayAt(hour: number) {
@@ -57,22 +58,7 @@ export async function fireTrigger(workspaceId: string, contactId: string, ev: Tr
     if (ev.type === "tag_added" && cfg.tag && cfg.tag !== ev.tag) continue;
     if (ev.type === "stage_changed" && cfg.stage_id && cfg.stage_id !== ev.stage_id) continue;
     if (ev.type === "form_submitted" && cfg.form && cfg.form !== ev.form) continue;
-    // Don't enrol twice in the same automation while a run is still active
-    const { data: existing } = checked(await db
-      .from("automation_runs")
-      .select("id")
-      .eq("workspace_id", workspaceId)
-      .eq("automation_id", a.id)
-      .eq("contact_id", contactId)
-      .eq("status", "active")
-      .maybeSingle());
-    if (existing && !context.booking_id) continue;
-    // Noisy triggers: enrol a contact at most once a day per automation
-    if (["email_opened", "email_clicked", "reply_received"].includes(ev.type)) {
-      const { data: recent } = checked(await db.from("automation_runs").select("id").eq("workspace_id", workspaceId).eq("automation_id", a.id).eq("contact_id", contactId).gte("started_at", new Date(Date.now() - 864e5).toISOString()).limit(1));
-      if (recent?.length) continue;
-    }
-    checked(await db.from("automation_runs").insert({ workspace_id: workspaceId, automation_id: a.id, contact_id: contactId, context }));
+    await enrolAutomationOnce(workspaceId,a.id,contactId,context,["email_opened","email_clicked","reply_received"].includes(ev.type));
   }
 }
 
@@ -272,10 +258,7 @@ async function advance(run: Run) {
     }
     case "enrol": {
       const { data: target } = checked(await db.from("automations").select("id").eq("workspace_id", ws.id).eq("active", true).ilike("name", String(cfg.automation ?? "")).maybeSingle());
-      if (target) {
-        const { data: active } = checked(await db.from("automation_runs").select("id").eq("workspace_id", ws.id).eq("automation_id", target.id).eq("contact_id", contact.id).eq("status", "active").maybeSingle());
-        if (!active) checked(await db.from("automation_runs").insert({ workspace_id: ws.id, automation_id: target.id, contact_id: contact.id }));
-      }
+      if (target) await enrolAutomationOnce(ws.id,target.id,contact.id);
       break;
     }
     case "wait_weekday":

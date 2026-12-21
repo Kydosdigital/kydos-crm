@@ -724,6 +724,7 @@ export async function deleteList(fd: FormData) {
   revalidatePath("/lists");
 }
 export async function enrolList(fd: FormData) {
+  const {enrolAutomationOnce}=await import("@/lib/automationEnrolment");
   const { ws } = await requireStaff();
   const { matchList } = await import("@/lib/lists");
   const db = await supabaseServer();
@@ -734,11 +735,11 @@ export async function enrolList(fd: FormData) {
   // The admin client bypasses RLS, so confirm the automation belongs to this workspace before enrolling anyone.
   const { data: auto } = must(await admin.from("automations").select("id").eq("id", autoId).eq("workspace_id", ws.id).eq("active", true).maybeSingle());
   if (!auto) throw new Error("Active automation not found.");
-  const people = await matchList(ws.id, l.filter);
+  const people = await matchList(ws.id, l.filter, {requireComplete:true});
+  if (people.length > 500) throw new Error("List exceeds the 500-contact enrolment limit. No contacts were enrolled.");
   let n = 0;
-  for (const c of people.slice(0, 500)) {
-    const { data: active } = must(await admin.from("automation_runs").select("id").eq("automation_id", autoId).eq("contact_id", c.id).eq("status", "active").eq("workspace_id", ws.id).maybeSingle());
-    if (!active) { must(await admin.from("automation_runs").insert({ workspace_id: ws.id, automation_id: autoId, contact_id: c.id })); n++; }
+  for (const c of people) {
+    if ((await enrolAutomationOnce(ws.id,autoId,c.id)).created) n++;
   }
   redirect(`/lists?enrolled=${n}`);
 }
@@ -1049,6 +1050,7 @@ export async function bulkTag(fd: FormData) {
 }
 
 export async function bulkEnrol(fd: FormData) {
+  const {enrolAutomationOnce}=await import("@/lib/automationEnrolment");
   const { ws } = await requireStaff();
   const list = ids(fd);
   const autoId = String(fd.get("automation_id") ?? "");
@@ -1061,8 +1063,7 @@ export async function bulkEnrol(fd: FormData) {
   const ownedIds = (owned ?? []).map((c) => c.id);
   let n = 0;
   for (const cid of ownedIds) {
-    const { data: active } = must(await admin.from("automation_runs").select("id").eq("automation_id", autoId).eq("contact_id", cid).eq("status", "active").eq("workspace_id", ws.id).maybeSingle());
-    if (!active) { must(await admin.from("automation_runs").insert({ workspace_id: ws.id, automation_id: autoId, contact_id: cid })); n++; }
+    if ((await enrolAutomationOnce(ws.id,autoId,cid)).created) n++;
   }
   redirect(`/contacts?done=${encodeURIComponent(`Enrolled ${n} contact${n === 1 ? "" : "s"}`)}`);
 }

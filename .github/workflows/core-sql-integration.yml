@@ -62,3 +62,25 @@ jobs:
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0040_email_campaign_pilot.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0041_legacy_campaign_status.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/email_campaign_pilot_assert.sql
+      - name: Concurrent enrolments create one active run
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0042_atomic_automation_enrolment.sql
+          args="'10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001'"
+          PGAPPNAME=enrol-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "begin; set local role service_role; select created from enrol_automation_once($args); select pg_sleep(6); commit;" > /tmp/enrol-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='enrol-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(PGAPPNAME=enrol-worker-two psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select created from enrol_automation_once($args);")
+          test "$second" = f
+          wait "$first"
+          grep -qx t /tmp/enrol-one.txt
+          echo AUTOMATION_CONCURRENT_ENROLMENT_PASS
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/automation_enrolment_assert.sql

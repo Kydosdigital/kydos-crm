@@ -205,9 +205,11 @@ function buildServer() {
       // Both the automation and the contact must belong to this workspace.
       const { data: auto } = await db.from("automations").select("id").eq("id", automation_id).eq("workspace_id", ws.id).eq("active", true).maybeSingle();
       if (!auto || !(await ownsContact(ws.id, enrol_contact_id))) return text("Automation or contact not found");
-      const { error } = await db.from("automation_runs").insert({ workspace_id: ws.id, automation_id, contact_id: enrol_contact_id });
-      if (error) return failed("enrol the contact", error);
-      return text("Enrolled");
+      try {
+        const {enrolAutomationOnce}=await import("@/lib/automationEnrolment");
+        const result=await enrolAutomationOnce(ws.id,automation_id,enrol_contact_id);
+        return text(result.created?"Enrolled":"Already enrolled; no duplicate run created");
+      } catch (error) { return failed("verify enrolment; review before retrying",error); }
     }
     const [a, r] = await Promise.all([
       db.from("automations").select("id,name,trigger_type,trigger_config,active").eq("workspace_id", ws.id),

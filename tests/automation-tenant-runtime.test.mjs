@@ -8,7 +8,7 @@ const code = stripTypeScriptTypes(source).replace(/^import .*;$/gm, "").replace(
 const run = { id: "run-a", workspace_id: "a", contact_id: "contact-a", automation_id: "auto-a", step_position: 0, started_at: "2026-01-01", context: null, claim_token: "token-a" };
 const good = data => ({ data, error: null });
 function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
-  const queries = [], sends = [];
+  const queries = [], sends = [], enrolments = [];
   const claimedRuns = (overrides.automation_runs?.data ?? [run]);
   const rpcCalls = [];
   const db = { async rpc(name, params) {
@@ -28,9 +28,9 @@ function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
     }};
     return chain;
   }};
-  const api = new Function("supabaseAdmin","baseRender","unsubToken","sendEmail","sendSms","sendWhatsAppTemplate","notifyOwner", code + "\nreturn {fireTrigger,processDueRuns};")(
-    () => db, value => value, () => "test", ...Array.from({length:3}, () => async (...v) => { sends.push(v); return sendResult; }), async () => { if (notifyFails) throw new Error("notify failed"); });
-  return { ...api, queries, sends, rpcCalls };
+  const api = new Function("supabaseAdmin","baseRender","unsubToken","sendEmail","sendSms","sendWhatsAppTemplate","notifyOwner","enrolAutomationOnce", code + "\nreturn {fireTrigger,processDueRuns};")(
+    () => db, value => value, () => "test", ...Array.from({length:3}, () => async (...v) => { sends.push(v); return sendResult; }), async () => { if (notifyFails) throw new Error("notify failed"); }, async (...args)=>{enrolments.push(args);return {id:"run",created:true};});
+  return { ...api, queries, sends, rpcCalls,enrolments };
 }
 const has = (q,k,v) => q.filters.some(([key,value]) => key === k && value === v);
 
@@ -134,4 +134,16 @@ test("wait-until success advances and clears wait in one fenced update", async (
   assert.equal(updates.length,1);
   assert.equal(updates[0].value.wait_started_at,null);
   assert.equal(updates[0].value.step_position,1);
+});
+
+test("trigger enrolment delegates to the same atomic function with daily dedupe",async()=>{
+  const h=setup({automations:good([{id:"auto-a",trigger_config:{}}])});
+  await h.fireTrigger("a","contact-a",{type:"email_opened"});
+  assert.deepEqual(h.enrolments,[["a","auto-a","contact-a",{},true]]);
+  assert.equal(h.queries.filter(q=>q.table==="automation_runs").length,0);
+});
+test("booking trigger retains explicit booking context",async()=>{
+  const h=setup({automations:good([{id:"auto-a",trigger_config:{}}])});
+  await h.fireTrigger("a","contact-a",{type:"booking_created"},{booking_id:"booking-a"});
+  assert.deepEqual(h.enrolments,[["a","auto-a","contact-a",{booking_id:"booking-a"},false]]);
 });
