@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
-import { requireWorkspace, requireStaff, requireAdmin } from "@/lib/workspace";
+import { requireStaff, requireAdmin } from "@/lib/workspace";
 import { sendEmail, sendSms, toE164 } from "@/lib/messaging";
 import { sendFromOutlook } from "@/lib/outlook";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -236,7 +236,7 @@ export async function sendMessage(fd: FormData) {
 export async function createOpportunity(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  const { data: stage } = await db.from("stages").select("id,pipeline_id").eq("id", String(fd.get("stage_id"))).single();
+  const { data: stage } = await db.from("stages").select("id,pipeline_id").eq("id", String(fd.get("stage_id"))).eq("workspace_id", ws.id).maybeSingle();
   if (!stage) return;
   if (!(await contactInWorkspace(db, ws.id, String(fd.get("contact_id"))))) return;
   await db.from("opportunities").insert({
@@ -270,7 +270,7 @@ export async function deletePipeline(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
   const id = String(fd.get("id"));
-  const { count } = await db.from("opportunities").select("id", { count: "exact", head: true }).eq("pipeline_id", id);
+  const { count } = await db.from("opportunities").select("id", { count: "exact", head: true }).eq("pipeline_id", id).eq("workspace_id", ws.id);
   if ((count ?? 0) > 0) redirect("/pipeline?p=" + id + "&error=" + encodeURIComponent("Move or delete this pipeline's opportunities first."));
   const { count: total } = await db.from("pipelines").select("id", { count: "exact", head: true }).eq("workspace_id", ws.id);
   if ((total ?? 0) <= 1) redirect("/pipeline?error=" + encodeURIComponent("You need at least one pipeline."));
@@ -284,14 +284,17 @@ export async function moveOpportunity(fd: FormData) {
   const db = await supabaseServer();
   const stageId = String(fd.get("stage_id"));
   const oppId = String(fd.get("id"));
-  const { data: stage } = await db.from("stages").select("name").eq("id", stageId).single();
-  const status = stage?.name === "Won" ? "won" : stage?.name === "Lost" ? "lost" : "open";
-  const { data: opp } = await db.from("opportunities").update({ stage_id: stageId, status, closed_at: status === "open" ? null : new Date().toISOString() }).eq("id", oppId).select("contact_id,value").single();
+  // Both the stage and the deal must belong to the active workspace, so a deal can never point at another business's stage
+  // and triggers never fire for another business's contact.
+  const { data: stage } = await db.from("stages").select("name,pipeline_id").eq("id", stageId).eq("workspace_id", ws.id).maybeSingle();
+  if (!stage) return;
+  const status = stage.name === "Won" ? "won" : stage.name === "Lost" ? "lost" : "open";
+  const { data: opp } = await db.from("opportunities").update({ stage_id: stageId, pipeline_id: stage.pipeline_id, status, closed_at: status === "open" ? null : new Date().toISOString() }).eq("id", oppId).eq("workspace_id", ws.id).select("contact_id,value").maybeSingle();
   if (opp) {
     await fireTrigger(ws.id, opp.contact_id, { type: "stage_changed", stage_id: stageId });
     if (status === "won" || status === "lost") await fireTrigger(ws.id, opp.contact_id, { type: status === "won" ? "deal_won" : "deal_lost" });
     if (status === "won") await sendMetaEvent(ws.id, opp.contact_id, "Purchase", Number(opp.value) || undefined);
-    await logActivity(ws.id, "user", `moved deal to ${stage?.name}`, "opportunity", oppId);
+    await logActivity(ws.id, "user", `moved deal to ${stage.name}`, "opportunity", oppId);
   }
   revalidatePath("/pipeline");
 }
@@ -369,9 +372,9 @@ export async function duplicateAutomation(fd: FormData) {
 }
 
 export async function toggleAutomation(fd: FormData) {
-  await requireAdmin();
+  const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  await db.from("automations").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id")));
+  await db.from("automations").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/automations");
 }
 
@@ -409,16 +412,16 @@ export async function mergeContact(fd: FormData) {
   if (!other || !keep || other.id === keep.id) redirect(`/contacts/${keepId}?error=Duplicate not found`);
   const admin = supabaseAdmin();
   for (const t of ["messages", "notes", "tasks", "opportunities", "automation_runs"]) {
-    await admin.from(t).update({ contact_id: keep.id }).eq("contact_id", other.id);
+    await admin.from(t).update({ contact_id: keep.id }).eq("contact_id", other.id).eq("workspace_id", ws.id);
   }
-  await admin.from("contacts").delete().eq("id", other.id);
+  await admin.from("contacts").delete().eq("id", other.id).eq("workspace_id", ws.id);
   await admin.from("contacts").update({
     email: keep.email ?? other.email, phone: keep.phone ?? other.phone, company: keep.company ?? other.company,
     first_name: keep.first_name ?? other.first_name, last_name: keep.last_name ?? other.last_name,
     tags: Array.from(new Set([...(keep.tags ?? []), ...(other.tags ?? [])])),
     email_opt_out: keep.email_opt_out || other.email_opt_out, sms_opt_out: keep.sms_opt_out || other.sms_opt_out,
     consent_note: keep.consent_note ?? other.consent_note,
-  }).eq("id", keep.id);
+  }).eq("id", keep.id).eq("workspace_id", ws.id);
   redirect(`/contacts/${keep.id}`);
 }
 
@@ -459,8 +462,8 @@ function londonOffsetMs(local: string) {
   return london.getTime() - utc.getTime();
 }
 export async function cancelScheduled(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("scheduled_sends").update({ status: "cancelled" }).eq("id", String(fd.get("id"))).eq("status", "scheduled");
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("scheduled_sends").update({ status: "cancelled" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "scheduled");
   revalidatePath("/broadcast");
 }
 
@@ -472,9 +475,9 @@ export async function saveTemplate(fd: FormData) {
   revalidatePath("/templates");
 }
 export async function deleteTemplate(fd: FormData) {
-  await requireStaff();
+  const { ws } = await requireStaff();
   const db = await supabaseServer();
-  await db.from("email_templates").delete().eq("id", String(fd.get("id")));
+  await db.from("email_templates").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/templates");
 }
 
@@ -525,7 +528,7 @@ export async function importContacts(fd: FormData) {
     if (email) existing = (await db.from("contacts").select("*").eq("workspace_id", ws.id).ilike("email", email).maybeSingle()).data;
     if (!existing && phone) existing = (await db.from("contacts").select("*").eq("workspace_id", ws.id).eq("phone", phone).maybeSingle()).data;
     if (existing) {
-      await db.from("contacts").update({ tags: Array.from(new Set([...(existing.tags ?? []), ...tags])), company: existing.company ?? (g(idx.company) || null) }).eq("id", existing.id);
+      await db.from("contacts").update({ tags: Array.from(new Set([...(existing.tags ?? []), ...tags])), company: existing.company ?? (g(idx.company) || null) }).eq("id", existing.id).eq("workspace_id", ws.id);
       merged++;
     } else {
       await db.from("contacts").insert({ workspace_id: ws.id, first_name: first || null, last_name: last || null, email, phone, company: g(idx.company) || null, source: "import", tags, consent_note: consent });
@@ -544,18 +547,18 @@ export async function saveKnowledge(fd: FormData) {
   const db = await supabaseServer();
   const id = s(fd, "id");
   const row = { workspace_id: ws.id, kind: String(fd.get("kind")), title: s(fd, "title") ?? "Untitled", body: s(fd, "body") ?? "" };
-  if (id) await db.from("knowledge_items").update(row).eq("id", id);
+  if (id) await db.from("knowledge_items").update(row).eq("id", id).eq("workspace_id", ws.id);
   else await db.from("knowledge_items").insert(row);
   revalidatePath("/knowledge");
 }
 export async function deleteKnowledge(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("knowledge_items").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("knowledge_items").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/knowledge");
 }
 export async function toggleKnowledge(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("knowledge_items").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("knowledge_items").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/knowledge");
 }
 
@@ -572,22 +575,22 @@ export async function createDraft(fd: FormData) {
   revalidatePath("/agent");
 }
 export async function editDraft(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("agent_drafts").update({ subject: s(fd, "subject"), body: s(fd, "body") ?? "" }).eq("id", String(fd.get("id"))).eq("status", "pending");
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("agent_drafts").update({ subject: s(fd, "subject"), body: s(fd, "body") ?? "" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "pending");
   revalidatePath("/agent");
 }
 export async function approveDraft(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("id"));
-  const { data: d } = await db.from("agent_drafts").select("id").eq("id", id).maybeSingle(); // RLS check: draft belongs to this workspace
+  const { data: d } = await db.from("agent_drafts").select("id").eq("id", id).eq("workspace_id", ws.id).maybeSingle();
   if (!d) return;
   await sendDraft(ws as never, id);
   revalidatePath("/agent");
 }
 export async function rejectDraft(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("agent_drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("agent_drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/agent");
 }
 export async function setAgentMode(fd: FormData) {
@@ -616,8 +619,8 @@ export async function saveField(fd: FormData) {
   revalidatePath("/lists");
 }
 export async function deleteField(fd: FormData) {
-  await requireAdmin();
-  await (await supabaseServer()).from("custom_fields").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireAdmin();
+  await (await supabaseServer()).from("custom_fields").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/lists");
 }
 export async function saveCustomValues(fd: FormData) {
@@ -644,8 +647,8 @@ export async function saveList(fd: FormData) {
   revalidatePath("/lists");
 }
 export async function deleteList(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("smart_lists").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("smart_lists").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/lists");
 }
 export async function enrolList(fd: FormData) {
@@ -695,13 +698,13 @@ export async function saveForm(fd: FormData) {
   revalidatePath("/forms");
 }
 export async function toggleForm(fd: FormData) {
-  await requireAdmin();
-  await (await supabaseServer()).from("hosted_forms").update({ active: fd.get("active") === "1" }).eq("id", String(fd.get("id")));
+  const { ws } = await requireAdmin();
+  await (await supabaseServer()).from("hosted_forms").update({ active: fd.get("active") === "1" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/forms");
 }
 export async function deleteForm(fd: FormData) {
-  await requireAdmin();
-  await (await supabaseServer()).from("hosted_forms").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireAdmin();
+  await (await supabaseServer()).from("hosted_forms").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/forms");
 }
 
@@ -762,8 +765,8 @@ export async function saveSnippet(fd: FormData) {
   revalidatePath("/snippets");
 }
 export async function deleteSnippet(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("snippets").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("snippets").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/snippets");
 }
 
@@ -802,7 +805,7 @@ export async function createInvoice(fd: FormData) {
   if (kind === "invoice") {
     try {
       const link = await (await import("@/lib/stripe")).createPayLink({ id: inv.id, number, description: row.description, amount_gbp: row.amount_gbp, email: c?.email });
-      if (link) await db.from("invoices").update({ pay_url: link.url, stripe_session_id: link.sessionId }).eq("id", inv.id);
+      if (link) await db.from("invoices").update({ pay_url: link.url, stripe_session_id: link.sessionId }).eq("id", inv.id).eq("workspace_id", ws.id);
       else note = "Created without a payment link: add STRIPE_SECRET_KEY in Vercel.";
     } catch (e) { note = "Stripe: " + String(e); }
   }
@@ -812,22 +815,22 @@ export async function createInvoice(fd: FormData) {
 export async function sendInvoice(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  const { data: inv } = await db.from("invoices").select("*").eq("id", String(fd.get("id"))).single();
+  const { data: inv } = await db.from("invoices").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).maybeSingle();
   if (!inv) return;
-  const { data: c } = await db.from("contacts").select("*").eq("id", inv.contact_id).single();
+  const { data: c } = await db.from("contacts").select("*").eq("id", inv.contact_id).eq("workspace_id", ws.id).maybeSingle();
   if (!c) return;
   const due = inv.due_date ? ` Due ${inv.due_date}.` : "";
   const body = inv.kind === "estimate"
     ? `Hi ${c.first_name || "there"},\n\nHere is your estimate ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.\n\nReply to this email to accept it and we will get started.\n\nBest wishes,\n${ws.name}`
     : `Hi ${c.first_name || "there"},\n\nInvoice ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.${due}\n\n${inv.pay_url ? `Pay securely online: ${inv.pay_url}` : "Reply to this email for payment details."}\n\nThank you,\n${ws.name}`;
   const r = await sendEmail(ws, c, `${inv.kind === "estimate" ? "Estimate" : "Invoice"} ${inv.number} from ${ws.name}`, body);
-  if (r.ok) await db.from("invoices").update({ status: "sent" }).eq("id", inv.id);
+  if (r.ok) await db.from("invoices").update({ status: "sent" }).eq("id", inv.id).eq("workspace_id", ws.id);
   revalidatePath("/invoices");
 }
 export async function setInvoiceStatus(fd: FormData) {
-  await requireStaff();
+  const { ws } = await requireStaff();
   const status = String(fd.get("status"));
-  await (await supabaseServer()).from("invoices").update({ status, ...(status === "paid" ? { paid_at: new Date().toISOString() } : {}) }).eq("id", String(fd.get("id")));
+  await (await supabaseServer()).from("invoices").update({ status, ...(status === "paid" ? { paid_at: new Date().toISOString() } : {}) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/invoices");
 }
 
@@ -845,7 +848,7 @@ export async function createRetainer(fd: FormData) {
   let note = "";
   try {
     const link = await (await import("@/lib/stripe")).createRetainerLink({ id: r.id, description: row.description, amount_gbp: row.amount_gbp, email: c?.email });
-    if (link) await db.from("retainers").update({ checkout_url: link.url }).eq("id", r.id);
+    if (link) await db.from("retainers").update({ checkout_url: link.url }).eq("id", r.id).eq("workspace_id", ws.id);
     else note = "Created without a card link: add STRIPE_SECRET_KEY in Vercel.";
   } catch (e) { note = "Stripe: " + String(e); }
   await logActivity(ws.id, "user", "created retainer", "retainer", r.id, `£${row.amount_gbp}/month`);
@@ -854,9 +857,9 @@ export async function createRetainer(fd: FormData) {
 export async function sendRetainerLink(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).single();
+  const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).maybeSingle();
   if (!r?.checkout_url) return;
-  const { data: c } = await db.from("contacts").select("*").eq("id", r.contact_id).single();
+  const { data: c } = await db.from("contacts").select("*").eq("id", r.contact_id).eq("workspace_id", ws.id).maybeSingle();
   if (!c) return;
   const body = `Hi ${c.first_name || "there"},\n\nTo start your monthly plan (${r.description}, £${Number(r.amount_gbp).toFixed(2)} per month), please add your card using the secure button below. You will be charged each month automatically and can cancel any time by letting us know.\n\n[button: Set up monthly payment | ${r.checkout_url}]\n\nThank you,\n${ws.name}`;
   await sendEmail(ws, c, `Your monthly plan with ${ws.name}`, body);
@@ -869,7 +872,7 @@ export async function cancelRetainer(fd: FormData) {
   const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).single();
   if (!r) return;
   if (r.stripe_subscription_id) await (await import("@/lib/stripe")).cancelStripeSubscription(r.stripe_subscription_id);
-  await db.from("retainers").update({ status: "cancelled" }).eq("id", r.id);
+  await db.from("retainers").update({ status: "cancelled" }).eq("id", r.id).eq("workspace_id", ws.id);
   await logActivity(ws.id, "user", "cancelled retainer", "retainer", r.id);
   revalidatePath("/retainers");
 }
@@ -895,13 +898,13 @@ export async function sendProposal(fd: FormData) {
   const db = await supabaseServer();
   const { data: p } = await db.from("proposals").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).single();
   if (!p) return;
-  const { data: c } = await db.from("contacts").select("*").eq("id", p.contact_id).single();
+  const { data: c } = await db.from("contacts").select("*").eq("id", p.contact_id).eq("workspace_id", ws.id).maybeSingle();
   if (!c) return;
   const url = `${process.env.NEXT_PUBLIC_APP_URL}/f/proposal/${p.token}`;
   const body = `Hi ${c.first_name || "there"},\n\nThank you for your time. I have put your proposal together: ${p.title}${p.amount_gbp != null ? ` (£${Number(p.amount_gbp).toLocaleString("en-GB")})` : ""}.\n\n[button: View and accept your proposal | ${url}]\n\nIf you have any questions, just reply to this email.\n\nBest wishes,\n${ws.name}`;
   const r = await sendEmail(ws, c, `Your proposal from ${ws.name}: ${p.title}`, body);
   if (r.ok) {
-    if (p.status === "draft") await db.from("proposals").update({ status: "sent" }).eq("id", p.id);
+    if (p.status === "draft") await db.from("proposals").update({ status: "sent" }).eq("id", p.id).eq("workspace_id", ws.id);
     await logActivity(ws.id, "user", "sent proposal", "proposal", p.id, p.title);
   }
   revalidatePath("/proposals");
@@ -924,13 +927,13 @@ export async function savePost(fd: FormData) {
   revalidatePath("/calendar");
 }
 export async function setPostStatus(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("content_posts").update({ status: String(fd.get("status")) }).eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("content_posts").update({ status: String(fd.get("status")) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/calendar");
 }
 export async function deletePost(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("content_posts").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("content_posts").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/calendar");
 }
 export async function createShare(fd: FormData) {
@@ -939,8 +942,8 @@ export async function createShare(fd: FormData) {
   revalidatePath("/calendar");
 }
 export async function deleteShare(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("calendar_shares").delete().eq("token", String(fd.get("token")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("calendar_shares").delete().eq("token", String(fd.get("token"))).eq("workspace_id", ws.id);
   revalidatePath("/calendar");
 }
 
@@ -958,7 +961,7 @@ export async function bulkTag(fd: FormData) {
   let n = 0;
   for (const c of rows ?? []) {
     if ((c.tags ?? []).includes(tag!)) continue;
-    await db.from("contacts").update({ tags: [...(c.tags ?? []), tag] }).eq("id", c.id);
+    await db.from("contacts").update({ tags: [...(c.tags ?? []), tag] }).eq("id", c.id).eq("workspace_id", ws.id);
     await fireTrigger(ws.id, c.id, { type: "tag_added", tag: tag! });
     n++;
   }
