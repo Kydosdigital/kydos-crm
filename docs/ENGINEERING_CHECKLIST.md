@@ -75,14 +75,14 @@ After this PR: 76 unit tests pass and 70 Playwright tests pass (35 on desktop, 3
 | --- | --- | --- | --- |
 | `/api/cron/*` without or with a wrong bearer | 401 | **Added** | 401 |
 | Stripe, Resend, Cal.com and Meta webhooks, unsigned | 403 | **Added** | 403 |
-| Twilio and Twilio Voice webhooks, unsigned | Reject | **Added** (asserts 400 or above) | **500 when `TWILIO_AUTH_TOKEN` is unset.** Fails closed but should return 403. Not yet fixed |
+| Twilio and Twilio Voice webhooks, unsigned | Reject | **Added** (asserts 400 or above) | **500 when `TWILIO_AUTH_TOKEN` is unset.** Fails closed but should return 403. **Fixed in #55** |
 | `/api/inbound`, `/api/mcp` without a key | 401 | **Added** | 401 |
 | `/api/contacts/export` signed out | 401 | **Added** | 401 |
 | `/api/t/c` click tracking, bad signature | 404 | **Added** | 404 |
 | `/u/<contact>` unsubscribe, bad token | "This link is not valid" | **Added** | Pass |
 | Security headers | `X-Frame-Options: SAMEORIGIN` and `nosniff` on app pages; public forms embeddable | **Added** | Pass |
 | MCP key in the query string | Should be header-only | None | Accepted today. Keys in URLs end up in logs. Recommend header-only |
-| Stripe signature verification | Accept any matching `v1` | **Added** unit tests | Pass for tamper, replay (301s), wrong secret, missing and garbage headers. Only the last `v1` value is checked, which can reject valid events during secret rotation |
+| Stripe signature verification | Accept any matching `v1` | **Added** unit tests | Pass for tamper, replay (301s), wrong secret, missing and garbage headers. Only the last `v1` value was checked, which can reject valid events during secret rotation. **Fixed in #55** |
 
 ## CRM modules
 
@@ -138,9 +138,7 @@ Read-only review of the 26 open PRs at the time of the audit. None were modified
 
 1. Create a staging test user and add the three preview secrets so the signed-in suite runs on every preview ([TESTING.md](TESTING.md)).
 2. Run the staging P0 role matrix ([STAGING_UAT.md](STAGING_UAT.md)) for auth, invitations, workspace switching and cross-tenant negatives.
-3. Twilio webhooks: return 403 instead of 500 when the auth token is missing.
-4. MCP: accept the key only in a header.
-5. Stripe: accept any matching `v1` signature to support secret rotation.
-6. Report errors from delete, toggle and remove-member actions.
-7. Tighten by-id page reads with a workspace filter.
-8. Check pages with wide tables on phones once #53 is in.
+3. MCP: accept the key only in a header (after #47, #49 and #16 settle, since they all edit the MCP route).
+4. Report errors from delete, toggle and remove-member actions.
+5. Tighten by-id page reads with a workspace filter.
+6. Check pages with wide tables on phones once #53 is in.
