@@ -2,7 +2,7 @@ import { requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { deleteKnowledge, saveKnowledge, toggleKnowledge } from "../../actions";
 import { BookOpen, Plus } from "lucide-react";
-import { Badge, Card, CardTitle, EmptyState, Field, Page, PageHeader, humanise } from "@/components/ui";
+import { Alert, Badge, Card, CardTitle, EmptyState, Field, Page, PageHeader, humanise } from "@/components/ui";
 
 const kinds: [string, string][] = [
   ["service", "Service (what we sell, price band, who it suits)"],
@@ -14,13 +14,15 @@ const kinds: [string, string][] = [
   ["rule", "Hard rule (never say or do)"],
 ];
 
-export default async function Knowledge() {
+export default async function Knowledge({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
   const { ws } = await requireStaff();
   const { data } = await (await supabaseServer()).from("knowledge_items").select("*").eq("workspace_id", ws.id).order("kind").order("title");
   const TONE: Record<string, "brand" | "info" | "success" | "warning" | "violet" | "danger" | "neutral"> = { service: "brand", offer_ladder: "info", case_study: "success", objection: "warning", faq: "neutral", tone: "violet", rule: "danger" };
   return (
     <Page>
       <PageHeader title="Knowledge base" description={<>What the communications agent knows about {ws.name}. It only uses active items and never invents services, prices or results beyond what is written here. Use the MCP connection to bulk-add items from chat.</>} />
+      {error && <Alert tone="danger">{error}</Alert>}
       <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
         <div>
           {(data ?? []).length === 0 && <div className="card"><EmptyState icon={BookOpen} title="Nothing here yet">Add your services, proof points and tone of voice so the agent writes like you.</EmptyState></div>}

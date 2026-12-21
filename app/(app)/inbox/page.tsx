@@ -4,15 +4,15 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendMessage } from "../../actions";
 import { CornerUpLeft, ExternalLink, Inbox as InboxIcon, MessageSquare, Send } from "lucide-react";
-import { Avatar, Badge, ChannelIcon, EmptyState, Page, PageHeader, channelLabel, dateTime, personName } from "@/components/ui";
+import { Alert, Avatar, Badge, ChannelIcon, EmptyState, Page, PageHeader, channelLabel, dateTime, personName } from "@/components/ui";
 import { ScrollEnd } from "@/components/ui/scroll-end";
 import { RefreshOnce } from "@/components/ui/refresh-once";
 
 type C = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: Record<string, string> | null };
 const label = (c: C) => [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone || "Unknown";
 
-export default async function Inbox({ searchParams }: { searchParams: Promise<{ c?: string; f?: string }> }) {
-  const { c: selected, f } = await searchParams;
+export default async function Inbox({ searchParams }: { searchParams: Promise<{ c?: string; f?: string; error?: string }> }) {
+  const { c: selected, f, error } = await searchParams;
   const { ws } = await requireStaff();
   const db = await supabaseServer();
 
@@ -132,7 +132,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                   ))}
                 </ScrollEnd>
                 <form action={sendMessage} className="flex flex-col gap-2.5 border-t border-line p-4">
+                  {error && <Alert tone="danger">{error}</Alert>}
                   <input type="hidden" name="contact_id" value={contact.id} />
+                  <input type="hidden" name="back" value="inbox" />
                   <div className="flex gap-2">
                     <select name="channel" aria-label="Channel" defaultValue={active?.channel === "whatsapp" ? "whatsapp" : active?.channel === "email" ? "email" : "sms"} className="select !w-auto">
                       <option value="sms">SMS</option>

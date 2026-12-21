@@ -60,5 +60,5 @@ test("records loaded before sending a message are scoped to the active workspace
 
 test("approving an agent draft checks the draft belongs to the active workspace", () => {
   const fn = src.match(/export async function approveDraft[\s\S]*?\n\}/)[0];
-  assert.match(fn, /from\("agent_drafts"\)\.select\("id"\)\.eq\("id", id\)\.eq\("workspace_id", ws\.id\)/);
+  assert.match(fn, /from\("agent_drafts"\)\.select\("id[^"]*"\)\.eq\("id", id\)\.eq\("workspace_id", ws\.id\)/);
 });

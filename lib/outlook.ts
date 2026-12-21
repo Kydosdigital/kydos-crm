@@ -76,7 +76,7 @@ export async function graphMe(token: string) {
 /** Sends a one-to-one email from the connected Outlook mailbox and logs it in the inbox. */
 export async function sendFromOutlook(
   ws: { id: string },
-  c: { id: string; email: string | null },
+  c: { id: string; email: string | null; email_opt_out?: boolean | null },
   subject: string,
   body: string,
 ) {
@@ -85,6 +85,7 @@ export async function sendFromOutlook(
   let msgId: string | undefined;
   try {
     if (!c.email) throw new Error("No email address");
+    if (c.email_opt_out) throw new Error("Contact opted out");
     const a = await accessToken(ws.id);
     if (!a) throw new Error("Outlook is not connected");
     const { data: row } = await db.from("messages").insert({ ...base, status: "queued" }).select("id").single();

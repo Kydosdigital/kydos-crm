@@ -2,14 +2,16 @@ import { requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { deleteTemplate, saveTemplate } from "../../actions";
 import { LayoutTemplate, Plus } from "lucide-react";
-import { Card, CardTitle, EmptyState, Field, Page, PageHeader } from "@/components/ui";
+import { Alert, Card, CardTitle, EmptyState, Field, Page, PageHeader } from "@/components/ui";
 
-export default async function Templates() {
+export default async function Templates({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
   const { ws } = await requireStaff();
   const { data } = await (await supabaseServer()).from("email_templates").select("*").eq("workspace_id", ws.id).order("name");
   return (
     <Page>
       <PageHeader title="Email templates" description="Open a contact and pick a template to fill the message box." />
+      {error && <Alert tone="danger">{error}</Alert>}
       <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
         <div className="flex flex-col gap-3">
           {(data ?? []).length === 0 && <div className="card"><EmptyState icon={LayoutTemplate} title="No templates yet">Save the emails you send most often so they are one click away on every contact.</EmptyState></div>}

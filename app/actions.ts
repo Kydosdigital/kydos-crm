@@ -22,6 +22,17 @@ async function contactInWorkspace(db: Awaited<ReturnType<typeof supabaseServer>>
   return !!data;
 }
 
+/**
+ * Plain-English reason a message was not sent. The send helpers return short codes ("blocked", "no sender")
+ * or the provider's error text; this keeps staff from seeing a success toast when nothing went out.
+ */
+function notSent(channel: string, error: string | undefined) {
+  const what = channel === "email" || channel === "outlook" ? "email address" : channel === "messenger" || channel === "instagram" ? `${channel} identity` : "phone number";
+  if (error === "blocked") return `Not sent: this contact has opted out or has no ${what}.`;
+  if (error === "no sender") return `Not sent: add a ${channel === "email" ? "sending email address" : `${channel} sender`} in Settings first.`;
+  return `Not sent: ${(error ?? "the provider did not accept the message").replace(/^Error:\s*/, "").slice(0, 200)}`;
+}
+
 // ───────── Auth & workspaces ─────────
 export async function login(fd: FormData) {
   const db = await supabaseServer();
@@ -114,7 +125,7 @@ export async function switchWorkspace(fd: FormData) {
 export async function updateSettings(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  await db
+  const { error } = await db
     .from("workspaces")
     .update({
       name: s(fd, "name") ?? ws.name,
@@ -137,6 +148,7 @@ export async function updateSettings(fd: FormData) {
       missed_call_text: s(fd, "missed_call_text"),
     })
     .eq("id", ws.id);
+  if (error) redirect("/settings?error=" + encodeURIComponent("Settings were not saved. Please try again."));
   revalidatePath("/settings");
 }
 
@@ -184,8 +196,11 @@ export async function addNote(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("contact_id"));
-  if (!(await contactInWorkspace(db, ws.id, id))) return;
-  await db.from("notes").insert({ workspace_id: ws.id, contact_id: id, body: s(fd, "body")! });
+  if (!(await contactInWorkspace(db, ws.id, id))) redirect("/contacts?error=" + encodeURIComponent("Contact not found"));
+  const body = s(fd, "body");
+  if (!body) redirect(`/contacts/${id}?error=` + encodeURIComponent("Write a note first"));
+  const { error } = await db.from("notes").insert({ workspace_id: ws.id, contact_id: id, body });
+  if (error) redirect(`/contacts/${id}?error=` + encodeURIComponent("The note was not saved. Please try again."));
   revalidatePath(`/contacts/${id}`);
 }
 
@@ -214,19 +229,30 @@ export async function toggleTask(fd: FormData) {
 }
 
 // ───────── Messaging ─────────
+const CHANNELS = ["sms", "email", "whatsapp", "outlook", "messenger", "instagram"] as const;
 export async function sendMessage(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("contact_id"));
-  const channel = String(fd.get("channel")) as "sms" | "email" | "whatsapp" | "outlook" | "messenger" | "instagram";
+  // Failures go back to the screen the message was written on, so the "Message sent" toast never shows for a failed send.
+  const back = fd.get("back") === "inbox" ? `/inbox?c=${encodeURIComponent(id)}&` : `/contacts/${encodeURIComponent(id)}?`;
+  const channel = String(fd.get("channel")) as (typeof CHANNELS)[number];
+  if (!CHANNELS.includes(channel)) redirect(`${back}error=` + encodeURIComponent("Choose a channel to send on"));
   const body = s(fd, "body");
-  if (!body) return;
-  const { data: c } = await db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).single();
-  if (!c) return;
-  if (channel === "outlook") await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
-  else if (channel === "email") await sendEmail(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
-  else if (channel === "messenger" || channel === "instagram") await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
-  else await sendSms(ws, c, body, channel);
+  if (!body) redirect(`${back}error=` + encodeURIComponent("Write a message first"));
+  const { data: c } = await db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).maybeSingle();
+  if (!c) redirect("/contacts?error=" + encodeURIComponent("Contact not found"));
+  let r: { ok: boolean; error?: string };
+  if (channel === "outlook") r = await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
+  else if (channel === "email") r = await sendEmail(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
+  else if (channel === "messenger" || channel === "instagram") r = await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
+  else r = await sendSms(ws, c, body, channel);
+  if (!r.ok) {
+    await logActivity(ws.id, "user", `${channel} not sent`, "contact", id, r.error?.slice(0, 120));
+    revalidatePath(`/contacts/${id}`);
+    revalidatePath("/inbox");
+    redirect(`${back}error=` + encodeURIComponent(notSent(channel, r.error)));
+  }
   await logActivity(ws.id, "user", `sent ${channel}`, "contact", id);
   revalidatePath(`/contacts/${id}`);
   revalidatePath("/inbox");
@@ -312,9 +338,12 @@ export async function createAutomation(fd: FormData) {
     .insert({ workspace_id: ws.id, name: s(fd, "name")!, trigger_type: triggerType, trigger_config: triggerConfig(triggerType, s(fd, "trigger_value")) })
     .select("id")
     .single();
-  if (!a) return;
+  if (!a) redirect("/automations?error=" + encodeURIComponent("The automation was not created. Give it a name and a trigger, then try again."));
   const steps = parseSteps(String(fd.get("steps") ?? "")).map((st, position) => ({ automation_id: a.id, workspace_id: ws.id, position, ...st }));
-  if (steps.length) await db.from("automation_steps").insert(steps);
+  if (steps.length) {
+    const { error } = await db.from("automation_steps").insert(steps);
+    if (error) redirect(`/automations/${a.id}?error=` + encodeURIComponent("The automation was created but its steps were not saved. Check them here and save again."));
+  }
   revalidatePath("/automations");
 }
 
@@ -471,7 +500,8 @@ export async function cancelScheduled(fd: FormData) {
 export async function saveTemplate(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  await db.from("email_templates").insert({ workspace_id: ws.id, name: s(fd, "name")!, subject: s(fd, "subject")!, body: s(fd, "body")! });
+  const { error } = await db.from("email_templates").insert({ workspace_id: ws.id, name: s(fd, "name")!, subject: s(fd, "subject")!, body: s(fd, "body")! });
+  if (error) redirect("/templates?error=" + encodeURIComponent("The template was not saved. A name, subject and body are all required."));
   revalidatePath("/templates");
 }
 export async function deleteTemplate(fd: FormData) {
@@ -515,7 +545,7 @@ export async function importContacts(fd: FormData) {
     tags: col("tags", "tag"),
   };
   const db = supabaseAdmin();
-  let created = 0, merged = 0, skipped = 0;
+  let created = 0, merged = 0, skipped = 0, failed = 0;
   for (const r of rows) {
     const g = (i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
     let first = g(idx.first), last = g(idx.last);
@@ -528,14 +558,14 @@ export async function importContacts(fd: FormData) {
     if (email) existing = (await db.from("contacts").select("*").eq("workspace_id", ws.id).ilike("email", email).maybeSingle()).data;
     if (!existing && phone) existing = (await db.from("contacts").select("*").eq("workspace_id", ws.id).eq("phone", phone).maybeSingle()).data;
     if (existing) {
-      await db.from("contacts").update({ tags: Array.from(new Set([...(existing.tags ?? []), ...tags])), company: existing.company ?? (g(idx.company) || null) }).eq("id", existing.id).eq("workspace_id", ws.id);
-      merged++;
+      const { error } = await db.from("contacts").update({ tags: Array.from(new Set([...(existing.tags ?? []), ...tags])), company: existing.company ?? (g(idx.company) || null) }).eq("id", existing.id).eq("workspace_id", ws.id);
+      if (error) failed++; else merged++;
     } else {
-      await db.from("contacts").insert({ workspace_id: ws.id, first_name: first || null, last_name: last || null, email, phone, company: g(idx.company) || null, source: "import", tags, consent_note: consent });
-      created++;
+      const { error } = await db.from("contacts").insert({ workspace_id: ws.id, first_name: first || null, last_name: last || null, email, phone, company: g(idx.company) || null, source: "import", tags, consent_note: consent });
+      if (error) failed++; else created++;
     }
   }
-  redirect(`/contacts/import?done=${created}&merged=${merged}&skipped=${skipped}`);
+  redirect(`/contacts/import?done=${created}&merged=${merged}&skipped=${skipped}&failed=${failed}`);
 }
 
 // ───────── Knowledge base and agent ─────────
@@ -547,8 +577,8 @@ export async function saveKnowledge(fd: FormData) {
   const db = await supabaseServer();
   const id = s(fd, "id");
   const row = { workspace_id: ws.id, kind: String(fd.get("kind")), title: s(fd, "title") ?? "Untitled", body: s(fd, "body") ?? "" };
-  if (id) await db.from("knowledge_items").update(row).eq("id", id).eq("workspace_id", ws.id);
-  else await db.from("knowledge_items").insert(row);
+  const { error } = id ? await db.from("knowledge_items").update(row).eq("id", id).eq("workspace_id", ws.id) : await db.from("knowledge_items").insert(row);
+  if (error) redirect("/knowledge?error=" + encodeURIComponent("The knowledge item was not saved. Please try again."));
   revalidatePath("/knowledge");
 }
 export async function deleteKnowledge(fd: FormData) {
@@ -583,10 +613,11 @@ export async function approveDraft(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("id"));
-  const { data: d } = await db.from("agent_drafts").select("id").eq("id", id).eq("workspace_id", ws.id).maybeSingle();
-  if (!d) return;
-  await sendDraft(ws as never, id);
+  const { data: d } = await db.from("agent_drafts").select("id,channel").eq("id", id).eq("workspace_id", ws.id).maybeSingle();
+  if (!d) redirect("/agent?error=" + encodeURIComponent("Draft not found"));
+  const r = await sendDraft(ws as never, id);
   revalidatePath("/agent");
+  if (!r.ok) redirect("/agent?error=" + encodeURIComponent(r.error === "Draft not found or already sent" ? "That draft was already sent or no longer exists." : notSent(d.channel, r.error)));
 }
 export async function rejectDraft(fd: FormData) {
   const { ws } = await requireStaff();
@@ -761,7 +792,8 @@ export async function assignContact(fd: FormData) {
 // ───────── Snippets ─────────
 export async function saveSnippet(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("snippets").insert({ workspace_id: ws.id, name: s(fd, "name")!, body: s(fd, "body")! });
+  const { error } = await (await supabaseServer()).from("snippets").insert({ workspace_id: ws.id, name: s(fd, "name")!, body: s(fd, "body")! });
+  if (error) redirect("/snippets?error=" + encodeURIComponent("The snippet was not saved. A name and text are both required."));
   revalidatePath("/snippets");
 }
 export async function deleteSnippet(fd: FormData) {
@@ -816,15 +848,16 @@ export async function sendInvoice(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const { data: inv } = await db.from("invoices").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).maybeSingle();
-  if (!inv) return;
+  if (!inv) redirect("/invoices?error=" + encodeURIComponent("Invoice not found"));
   const { data: c } = await db.from("contacts").select("*").eq("id", inv.contact_id).eq("workspace_id", ws.id).maybeSingle();
-  if (!c) return;
+  if (!c) redirect("/invoices?error=" + encodeURIComponent("The contact for this invoice no longer exists"));
   const due = inv.due_date ? ` Due ${inv.due_date}.` : "";
   const body = inv.kind === "estimate"
     ? `Hi ${c.first_name || "there"},\n\nHere is your estimate ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.\n\nReply to this email to accept it and we will get started.\n\nBest wishes,\n${ws.name}`
     : `Hi ${c.first_name || "there"},\n\nInvoice ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.${due}\n\n${inv.pay_url ? `Pay securely online: ${inv.pay_url}` : "Reply to this email for payment details."}\n\nThank you,\n${ws.name}`;
   const r = await sendEmail(ws, c, `${inv.kind === "estimate" ? "Estimate" : "Invoice"} ${inv.number} from ${ws.name}`, body);
-  if (r.ok) await db.from("invoices").update({ status: "sent" }).eq("id", inv.id).eq("workspace_id", ws.id);
+  if (!r.ok) redirect("/invoices?error=" + encodeURIComponent(notSent("email", r.error)));
+  await db.from("invoices").update({ status: "sent" }).eq("id", inv.id).eq("workspace_id", ws.id);
   revalidatePath("/invoices");
 }
 export async function setInvoiceStatus(fd: FormData) {
@@ -858,11 +891,13 @@ export async function sendRetainerLink(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).maybeSingle();
-  if (!r?.checkout_url) return;
+  if (!r) redirect("/retainers?error=" + encodeURIComponent("Retainer not found"));
+  if (!r.checkout_url) redirect("/retainers?error=" + encodeURIComponent("This retainer has no card link yet. Add STRIPE_SECRET_KEY in Vercel, then create it again."));
   const { data: c } = await db.from("contacts").select("*").eq("id", r.contact_id).eq("workspace_id", ws.id).maybeSingle();
-  if (!c) return;
+  if (!c) redirect("/retainers?error=" + encodeURIComponent("The contact for this retainer no longer exists"));
   const body = `Hi ${c.first_name || "there"},\n\nTo start your monthly plan (${r.description}, £${Number(r.amount_gbp).toFixed(2)} per month), please add your card using the secure button below. You will be charged each month automatically and can cancel any time by letting us know.\n\n[button: Set up monthly payment | ${r.checkout_url}]\n\nThank you,\n${ws.name}`;
-  await sendEmail(ws, c, `Your monthly plan with ${ws.name}`, body);
+  const sent = await sendEmail(ws, c, `Your monthly plan with ${ws.name}`, body);
+  if (!sent.ok) redirect("/retainers?error=" + encodeURIComponent(notSent("email", sent.error)));
   revalidatePath("/retainers");
 }
 export async function cancelRetainer(fd: FormData) {
@@ -897,16 +932,15 @@ export async function sendProposal(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const { data: p } = await db.from("proposals").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).single();
-  if (!p) return;
+  if (!p) redirect("/proposals?error=" + encodeURIComponent("Proposal not found"));
   const { data: c } = await db.from("contacts").select("*").eq("id", p.contact_id).eq("workspace_id", ws.id).maybeSingle();
-  if (!c) return;
+  if (!c) redirect("/proposals?error=" + encodeURIComponent("The contact for this proposal no longer exists"));
   const url = `${process.env.NEXT_PUBLIC_APP_URL}/f/proposal/${p.token}`;
   const body = `Hi ${c.first_name || "there"},\n\nThank you for your time. I have put your proposal together: ${p.title}${p.amount_gbp != null ? ` (£${Number(p.amount_gbp).toLocaleString("en-GB")})` : ""}.\n\n[button: View and accept your proposal | ${url}]\n\nIf you have any questions, just reply to this email.\n\nBest wishes,\n${ws.name}`;
   const r = await sendEmail(ws, c, `Your proposal from ${ws.name}: ${p.title}`, body);
-  if (r.ok) {
-    if (p.status === "draft") await db.from("proposals").update({ status: "sent" }).eq("id", p.id).eq("workspace_id", ws.id);
-    await logActivity(ws.id, "user", "sent proposal", "proposal", p.id, p.title);
-  }
+  if (!r.ok) redirect("/proposals?error=" + encodeURIComponent(notSent("email", r.error)));
+  if (p.status === "draft") await db.from("proposals").update({ status: "sent" }).eq("id", p.id).eq("workspace_id", ws.id);
+  await logActivity(ws.id, "user", "sent proposal", "proposal", p.id, p.title);
   revalidatePath("/proposals");
 }
 export async function deleteProposal(fd: FormData) {
@@ -920,10 +954,11 @@ export async function savePost(fd: FormData) {
   const { ws } = await requireStaff();
   const at = s(fd, "scheduled_at");
   if (!at) redirect("/calendar?error=Pick a date and time");
-  await (await supabaseServer()).from("content_posts").insert({
+  const { error } = await (await supabaseServer()).from("content_posts").insert({
     workspace_id: ws.id, client: s(fd, "client") ?? "Kydos Digital", platform: s(fd, "platform") ?? "facebook", caption: s(fd, "caption")!, media_url: s(fd, "media_url"),
     scheduled_at: new Date(new Date(at + "Z").getTime() - londonOffsetMs(at)).toISOString(), status: fd.get("for_approval") === "on" ? "awaiting_approval" : "draft",
   });
+  if (error) redirect("/calendar?error=" + encodeURIComponent("The post was not saved. A caption and a date are both required."));
   revalidatePath("/calendar");
 }
 export async function setPostStatus(fd: FormData) {

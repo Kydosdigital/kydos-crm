@@ -5,9 +5,10 @@ import { analyse, loadEngagement, PLAYBOOK, STATE_LABEL } from "@/lib/engagement
 import { agentAvailable } from "@/lib/agent";
 import { approveDraft, askAgentToDraft, createDraft, editDraft, rejectDraft, setAgentMode } from "../../actions";
 import { Check, CircleCheck, Lightbulb, PauseCircle, Sparkles, Target } from "lucide-react";
-import { Avatar, Badge, ChannelIcon, EmptyState, Page, PageHeader, Section, StatusBadge } from "@/components/ui";
+import { Alert, Avatar, Badge, ChannelIcon, EmptyState, Page, PageHeader, Section, StatusBadge } from "@/components/ui";
 
-export default async function Agent() {
+export default async function Agent({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const { data: drafts } = await db.from("agent_drafts").select("*, contacts(first_name,last_name,email,phone)").eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(40);
@@ -24,6 +25,7 @@ export default async function Agent() {
   return (
     <Page>
       <PageHeader title="Communications agent" description="Drafts follow-ups for your approval and shows who needs a nudge, based on how each contact has engaged." meta={live ? <Badge tone="success" dot>AI ready</Badge> : <Badge tone="warning" dot>AI paused</Badge>} />
+      {error && <Alert tone="danger">{error}</Alert>}
       <div className={`card mb-8 flex flex-wrap items-center justify-between gap-4 p-5 ${live ? "!border-success-ink/25" : "!border-warning-ink/25"}`}>
         <div className="flex min-w-0 max-w-2xl items-start gap-3">
           <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${live ? "bg-success-bg text-success-ink" : "bg-warning-bg text-warning-ink"}`}>{live ? <Sparkles className="h-4 w-4" aria-hidden /> : <PauseCircle className="h-4 w-4" aria-hidden />}</span>
