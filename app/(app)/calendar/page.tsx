@@ -9,14 +9,15 @@ import { CopyButton } from "@/components/ui/copy-button";
 
 const STATUS: Record<string, string> = { draft: "Draft", awaiting_approval: "Awaiting client", approved: "Approved", changes_requested: "Changes requested", published: "Published" };
 
-export default async function Calendar({ searchParams }: { searchParams: Promise<{ error?: string; view?: string; m?: string }> }) {
-  const { error, view, m } = await searchParams;
+export default async function Calendar({ searchParams }: { searchParams: Promise<{ error?: string; view?: string; m?: string; status?: string; platform?: string; q?: string }> }) {
+  const { error, view, m, status, platform, q } = await searchParams;
   const { ws } = await requireWorkspace();
   const db = await supabaseServer();
-  const [{ data: posts }, { data: shares }] = await Promise.all([
+  const [{ data: allPosts }, { data: shares }] = await Promise.all([
     db.from("content_posts").select("*").eq("workspace_id", ws.id).order("scheduled_at").limit(300),
     db.from("calendar_shares").select("*").eq("workspace_id", ws.id).order("created_at"),
   ]);
+  const posts = (allPosts ?? []).filter(p => (!status || p.status === status) && (!platform || p.platform === platform) && (!q || (p.client + " " + p.caption).toLowerCase().includes(q.toLowerCase())));
   const app = process.env.NEXT_PUBLIC_APP_URL ?? "";
   const day = (d: string) => new Date(d).toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short" });
   const time = (d: string) => new Date(d).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
@@ -40,10 +41,13 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
   const monthView = view === "month";
   return (
     <Page>
-      <PageHeader actions={<Segmented label="View" items={[{ href: "/calendar", label: "List", active: !monthView }, { href: "/calendar?view=month", label: "Month", active: monthView }]} />} title="Content calendar" description="Plan posts for each client, send them a private read-only link, and they can approve or ask for changes without logging in. Publishing to Facebook and Instagram can be added later." />
+      <PageHeader actions={<Segmented label="View" items={[{ href: "/calendar", label: "List", active: !monthView }, { href: "/calendar?view=month", label: "Month", active: monthView }]} />} title="Social Planner" description="Plan content, manage client approvals and organise your social campaigns. Automatic publishing is not enabled yet." />
+      <div className="flex flex-wrap gap-3"><Link href="/media" className="btn btn-secondary">Media library</Link><a href="#new-post" className="btn btn-primary">New post</a></div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{["draft","awaiting_approval","approved","published"].map(s=><Card key={s}><p className="text-xs text-muted">{STATUS[s]}</p><p className="text-2xl font-semibold">{(allPosts ?? []).filter(p=>p.status===s).length}</p></Card>)}</div>
+      <form className="flex flex-wrap gap-2"><input type="hidden" name="view" value={view??""}/><input type="hidden" name="m" value={m??""}/><input className="input" name="q" defaultValue={q} placeholder="Search client or caption" aria-label="Search posts"/><select className="select" name="status" defaultValue={status??""} aria-label="Status"><option value="">All statuses</option>{Object.entries(STATUS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><select className="select" name="platform" defaultValue={platform??""} aria-label="Platform"><option value="">All platforms</option>{Array.from(new Set((allPosts??[]).map(p=>p.platform))).map(p=><option key={p}>{p}</option>)}</select><button className="btn btn-secondary">Filter</button></form>
       {error && <Alert tone="danger">{error}</Alert>}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
         <Section title={monthView ? monthName : "Posts"}>
           {monthView && (
             <div className="card overflow-hidden">
@@ -101,7 +105,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
 
         <div className="flex flex-col gap-4">
           <Card>
-            <CardTitle icon={Plus}>Add post</CardTitle>
+            <div id="new-post"><CardTitle icon={Plus}>Add post</CardTitle></div>
             <form action={savePost} className="flex flex-col gap-3">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Client"><input name="client" required placeholder="Client" className="input" /></Field>
