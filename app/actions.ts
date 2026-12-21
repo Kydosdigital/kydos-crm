@@ -918,9 +918,11 @@ export async function savePost(fd: FormData) {
   const at = s(fd, "scheduled_at");
   if (!at) redirect("/calendar?error=Pick a date and time");
   const db = await supabaseServer();
-  const { error } = await db.from("content_posts").insert({
-    workspace_id: ws.id, client: s(fd, "client") ?? "Kydos Digital", platform: s(fd, "platform") ?? "facebook", caption: s(fd, "caption")!, media_url: s(fd, "media_url"),
-    scheduled_at: new Date(new Date(at + "Z").getTime() - londonOffsetMs(at)).toISOString(), status: fd.get("for_approval") === "on" ? "awaiting_approval" : "draft",
+  const assets = Array.from(new Set(fd.getAll("asset_ids").map(String).filter(Boolean)));
+  if (assets.length > 10 || assets.some(id => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) redirect("/calendar?error=Invalid media selection");
+  const { error } = await db.rpc("create_post_with_media", {
+    p_workspace: ws.id, p_client: s(fd,"client") ?? "Kydos Digital", p_platform: s(fd,"platform") ?? "facebook", p_caption: s(fd,"caption"), p_media_url: s(fd,"media_url"),
+    p_scheduled_at: new Date(new Date(at + "Z").getTime() - londonOffsetMs(at)).toISOString(), p_approval: fd.get("for_approval") === "on", p_assets: assets,
   });
   if (error) redirect("/calendar?error=" + encodeURIComponent("Unable to save post: " + error.message));
   revalidatePath("/calendar");
