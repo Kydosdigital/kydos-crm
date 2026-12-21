@@ -53,7 +53,7 @@ After this PR: 76 unit tests pass and 70 Playwright tests pass (35 on desktop, 3
 | --- | --- | --- | --- | --- |
 | Workspace switching (`ws` cookie) | Yes | None | **Not run** | Reviewed: an unknown or foreign id falls back to one of the user's own workspaces (`lib/workspace.ts`), so the cookie cannot select another tenant |
 | Team invitations | Yes | Existing source guards (role-safe re-invite) | **Not run** | Re-inviting never changes an existing role. Good |
-| Remove member | Yes | None | **Not run** | Ignores database errors, so a failed removal looks successful. Not yet fixed |
+| Remove member | Yes | #52 gate | **Not run** | Ignored database errors, so a failed removal looked successful. **Fixed in #52** |
 | Roles: owner, admin, member, client | Yes | Existing RBAC source tests | **Not run** | `requireStaff` and `requireAdmin` guard server actions. `currentRole` fails closed to `client` |
 | Client role sees only permitted pages | Partly | Existing | **Not run** | Navigation hiding is UI-only; data protection relies on RLS (0026) and the server-side guards. Direct URL access needs staging UAT |
 
@@ -102,7 +102,7 @@ After this PR: 76 unit tests pass and 70 Playwright tests pass (35 on desktop, 3
 | Tracking and unsubscribe | Yes | **Added** | Bad token: pass | Saving preferences when the database fails showed success. **Fixed in #52** |
 | Settings | Yes | #52 | **Not run** | Save errors were ignored. **Fixed in #52** |
 | Reports, calendar, content calendar, forms, lists, call tracking, WhatsApp templates, usage, integrations | Yes | Existing form tests; none for the rest | **Not run** | Several open PRs change these (see below) |
-| Deletes and toggles across modules | Yes | None | **Not run** | Most ignore database errors. Lower risk than sends, so not changed yet |
+| Deletes, toggles and other writes across modules | Yes | **Added** in #52 (gate fails on any silent write) | Failure path verified on a production build | 48 writes in 46 actions ignored errors and showed "Saved". **Fixed in #52**: they now fail with an error toast and a new app error boundary. `mergeContact` no longer deletes the duplicate if moving its history fails |
 
 ## Mobile and accessibility
 
@@ -139,5 +139,4 @@ Read-only review of the 26 open PRs at the time of the audit. None were modified
 1. Create a staging test user and add the three preview secrets so the signed-in suite runs on every preview ([TESTING.md](TESTING.md)).
 2. Run the staging P0 role matrix ([STAGING_UAT.md](STAGING_UAT.md)) for auth, invitations, workspace switching and cross-tenant negatives.
 3. MCP: accept the key only in a header (after #47, #49 and #16 settle, since they all edit the MCP route).
-4. Report errors from delete, toggle and remove-member actions.
-5. Check pages with wide tables on phones once #53 is in.
+4. Check pages with wide tables on phones once #53 is in.
