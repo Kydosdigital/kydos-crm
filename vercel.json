@@ -1,3 +1,16 @@
 {
-  "crons": [{ "path": "/api/cron/automations", "schedule": "0 7 * * *" }]
+  "crons": [
+    {
+      "path": "/api/cron/automations",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/media-cleanup",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/meta-maintenance",
+      "schedule": "0 4 * * *"
+    }
+  ]
 }

@@ -13,6 +13,13 @@ test("email campaign pilot refuses unauthorised requests", async ({request}) => 
   expect((await request.get("/api/cron/email-campaign-pilot",{headers:{authorization:"Bearer wrong"}})).status()).toBe(401);
 });
 
+for (const path of ["/api/cron/media-cleanup","/api/cron/meta-maintenance","/api/cron/meta-publish"]) {
+  test(`${path} refuses missing or invalid bearer`, async ({request}) => {
+    expect((await request.get(path)).status()).toBe(401);
+    expect((await request.get(path,{headers:{authorization:"Bearer wrong"}})).status()).toBe(401);
+  });
+}
+
 const SIGNED_WEBHOOKS = ["/api/webhooks/stripe", "/api/webhooks/resend", "/api/webhooks/calcom", "/api/webhooks/meta"];
 for (const path of SIGNED_WEBHOOKS) {
   test(`${path} rejects an unsigned delivery`, async ({ request }) => {

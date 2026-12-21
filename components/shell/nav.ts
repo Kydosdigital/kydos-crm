@@ -33,7 +33,15 @@ export const NAV: NavGroup[] = [
       { href: "/call-tracking", label: "Call tracking", icon: PhoneCall, keywords: "phone numbers campaign source calls" },
       { href: "/whatsapp", label: "WhatsApp templates", icon: MessageCircle, keywords: "whatsapp meta approved template" },
       { href: "/snippets", label: "Snippets", icon: TextQuote, keywords: "canned replies" },
-      { href: "/calendar", label: "Content calendar", icon: CalendarDays, keywords: "social posts approval" },
+
+    ],
+  },
+  {
+    label: "Social Studio",
+    items: [
+      { href: "/calendar", label: "Social Planner", icon: CalendarDays, keywords: "social posts approval" },
+      { href: "/media", label: "Media library", icon: FileText, keywords: "storage upload images videos" },
+      { href: "/social-accounts", label: "Social accounts", icon: Plug, keywords: "facebook instagram linkedin publishing connections" },
     ],
   },
   {

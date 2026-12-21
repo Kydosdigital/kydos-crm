@@ -998,12 +998,17 @@ export async function deleteProposal(fd: FormData) {
 export async function savePost(fd: FormData) {
   const { ws } = await requireStaff();
   const at = s(fd, "scheduled_at");
-  if (!at) redirect("/calendar?error=Pick a date and time");
-  const { error } = await (await supabaseServer()).from("content_posts").insert({
-    workspace_id: ws.id, client: s(fd, "client") ?? "Kydos Digital", platform: s(fd, "platform") ?? "facebook", caption: s(fd, "caption")!, media_url: s(fd, "media_url"),
-    scheduled_at: new Date(new Date(at + "Z").getTime() - londonOffsetMs(at)).toISOString(), status: fd.get("for_approval") === "on" ? "awaiting_approval" : "draft",
+  if (!at || !s(fd,"caption")) redirect("/calendar?error=Pick a date and enter a caption");
+  const when = new Date(new Date(at + "Z").getTime() - londonOffsetMs(at));
+  if (!Number.isFinite(when.getTime())) redirect("/calendar?error=Invalid date and time");
+  const db = await supabaseServer();
+  const assets = Array.from(new Set(fd.getAll("asset_ids").map(String).filter(Boolean)));
+  if (assets.length > 10 || assets.some(id => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) redirect("/calendar?error=Invalid media selection");
+  const { error } = await db.rpc("create_post_with_media", {
+    p_workspace: ws.id, p_client: s(fd,"client") ?? "Kydos Digital", p_platform: s(fd,"platform") ?? "facebook", p_caption: s(fd,"caption"), p_media_url: s(fd,"media_url"),
+    p_scheduled_at: when.toISOString(), p_approval: fd.get("for_approval") === "on", p_assets: assets,
   });
-  if (error) redirect("/calendar?error=" + encodeURIComponent("The post was not saved. A caption and a date are both required."));
+  if (error) redirect("/calendar?error=" + encodeURIComponent("The post could not be saved. Check caption, date and media selection."));
   revalidatePath("/calendar");
 }
 export async function setPostStatus(fd: FormData) {
