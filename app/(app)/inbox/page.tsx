@@ -42,7 +42,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const active = selected ? allThreads.find((m) => m.contact_id === selected) : undefined;
   const contact = active ? (active.contacts as unknown as C) : null;
   const { data: convo } = selected && contact
-    ? await db.from("messages").select("*").eq("contact_id", selected).order("created_at")
+    ? await db.from("messages").select("*").eq("workspace_id", ws.id).eq("contact_id", selected).order("created_at")
     : { data: [] as { id: string; channel: string; direction: string; subject: string | null; body: string; status: string; error: string | null; created_at: string }[] };
   const { data: conn } = await supabaseAdmin().from("mail_connections").select("account_email").eq("workspace_id", ws.id).maybeSingle();
   const q = (extra: Record<string, string | undefined>) => {

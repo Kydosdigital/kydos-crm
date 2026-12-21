@@ -62,3 +62,14 @@ test("approving an agent draft checks the draft belongs to the active workspace"
   const fn = src.match(/export async function approveDraft[\s\S]*?\n\}/)[0];
   assert.match(fn, /from\("agent_drafts"\)\.select\("id"\)\.eq\("id", id\)\.eq\("workspace_id", ws\.id\)/);
 });
+
+test("contact detail and inbox thread reads are filtered to the active workspace", async () => {
+  const { readFileSync } = await import("node:fs");
+  const contact = readFileSync(new URL("../app/(app)/contacts/[id]/page.tsx", import.meta.url), "utf8");
+  for (const table of ["messages", "notes", "tasks", "bookings", "call_logs", "message_events"]) {
+    const re = new RegExp(`from\\("${table}"\\)\\.select\\("\\*"\\)\\.eq\\("contact_id", id\\)\\.eq\\("workspace_id", ws\\.id\\)`);
+    assert.match(contact, re, `${table} read on the contact page must be workspace scoped`);
+  }
+  const inbox = readFileSync(new URL("../app/(app)/inbox/page.tsx", import.meta.url), "utf8");
+  assert.match(inbox, /from\("messages"\)\.select\("\*"\)\.eq\("workspace_id", ws\.id\)\.eq\("contact_id", selected\)/);
+});

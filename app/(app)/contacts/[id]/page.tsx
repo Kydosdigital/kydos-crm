@@ -14,16 +14,16 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
   const db = await supabaseServer();
   const [{ data: c }, { data: messages }, { data: notes }, { data: tasks }, { data: stages }, { data: templates }, { data: fields }, { data: bookings }, { data: snippets }, { data: calls }, { data: events }] = await Promise.all([
     db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).maybeSingle(),
-    db.from("messages").select("*").eq("contact_id", id).order("created_at"),
-    db.from("notes").select("*").eq("contact_id", id).order("created_at", { ascending: false }),
-    db.from("tasks").select("*").eq("contact_id", id).order("created_at", { ascending: false }),
+    db.from("messages").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at"),
+    db.from("notes").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }),
+    db.from("tasks").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }),
     db.from("stages").select("id,name,pipelines(name)").eq("workspace_id", ws.id).order("position"),
     db.from("email_templates").select("*").eq("workspace_id", ws.id).order("name"),
     db.from("custom_fields").select("*").eq("workspace_id", ws.id).order("label"),
-    db.from("bookings").select("*").eq("contact_id", id).order("start_time", { ascending: false }),
+    db.from("bookings").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("start_time", { ascending: false }),
     db.from("snippets").select("*").eq("workspace_id", ws.id).order("name"),
-    db.from("call_logs").select("*").eq("contact_id", id).order("created_at", { ascending: false }).limit(30),
-    db.from("message_events").select("*").eq("contact_id", id).order("created_at", { ascending: false }).limit(60),
+    db.from("call_logs").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(30),
+    db.from("message_events").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(60),
   ]);
   const snip = (snippets ?? []).find((x) => x.id === snipId);
   const timeline = [
