@@ -16,8 +16,10 @@ Use synthetic data only, in an isolated database prior to rollout. Before applyi
 - Verify actual Storage metadata keys and type on a real upload; check security_invoker view permissions for authenticated and service_role.
 - Test ambiguous upload response and failed verification, refresh, page navigation and expired signed URLs.
 
-## Cleanup remains a separate release blocker
+## Cleanup draft implementation (not enabled)
 
-Incomplete registrations are deliberately retained, invisible to consumers. Do not delete Storage SQL rows (this leaves underlying files orphaned), or delete a registration while an upload may be in flight. Implement a stale-reservation state/lease, race-safe reconciliation and Storage API deletion of confirmed invalid objects, with dry-run metrics and retention. Never delete referenced assets or successful uploads. Require independent QA of concurrency, error/retry paths and cleanup scope before enabling any automated deletion.
+The daily cleanup route is CRON_SECRET protected and off unless MEDIA_CLEANUP_MODE=report or apply and MEDIA_CLEANUP_WORKSPACE_ID is explicitly set. Report is read-only. Apply claims up to 10 reservations older than 24 hours with row locking and a 15-minute lease; browser writes cannot set lifecycle fields. Quarantined reservations cannot upload new objects or become attachments. A late valid upload is restored, referenced assets are preserved, unknown metadata is held, and only confirmed mismatches are removed through Storage API. Tombstone metadata is retained intentionally to reconcile late objects. Failed or ambiguous operations retry after lease expiry, and successful completion rechecks database metadata. An expired lease is never treated as authority to delete.
+
+After approval: configure the dedicated synthetic workspace, run report first, verify metrics, then enable apply only for that workspace. Tests must include spoofed reservation age/state, overlapping claims, valid in-flight arrival, mismatch, missing/unknown metadata, protected referenced assets, stale leases, provider errors and retry. No live cleanup enablement is included. Retention/purge of tombstones is a separate decision.
 
 See https://supabase.com/docs/guides/storage/schema/design and https://supabase.com/docs/guides/storage/security/access-control.

@@ -1,0 +1,35 @@
+name: Social media SQL regression
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'tests/sql/social_media_*.sql'
+      - '.github/workflows/social-media-sql.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+          POSTGRES_DB: media_ci
+        options: >-
+          --health-cmd "pg_isready -U postgres -d media_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply draft migrations to disposable fixture and assert boundaries
+        run: |
+          set -o pipefail
+          cat tests/sql/social_media_fixture.sql \
+            supabase/migrations/20261221120000_media_foundation.sql \
+            supabase/migrations/20261221130000_social_publishing_foundation.sql \
+            supabase/migrations/20261221140000_atomic_post_media.sql \
+            tests/sql/social_media_regression.sql \
+            | docker exec -i ${{ job.services.postgres.id }} psql -U postgres -d media_ci -v ON_ERROR_STOP=1
