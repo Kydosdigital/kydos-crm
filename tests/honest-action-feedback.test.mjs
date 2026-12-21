@@ -79,3 +79,30 @@ test("Outlook sends honour email opt-out like the Resend path", () => {
   const outlook = read("lib/outlook.ts");
   assert.match(outlook, /if \(c\.email_opt_out\) throw new Error\("Contact opted out"\)/);
 });
+
+test("every server action that writes either checks the result or fails loudly through must()", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../app/actions.ts", import.meta.url), "utf8");
+  // enrolList and bulkEnrol are rewritten by the open tenant-scoping PR (#16); leave them to it.
+  const allowed = new Set(["enrolList", "bulkEnrol"]);
+  const silent = [];
+  for (const chunk of src.split(/\nexport async function /).slice(1)) {
+    const name = chunk.split("(")[0];
+    if (allowed.has(name) || !/\.(delete|update|insert|upsert)\(/.test(chunk)) continue;
+    if (!/must\(await |\berror\b/.test(chunk)) silent.push(name);
+  }
+  assert.deepEqual(silent, [], `actions that ignore write errors: ${silent.join(", ")}`);
+});
+
+test("must() throws on a failed write so the toast reports failure, and the app has an error boundary", async () => {
+  const { readFileSync, existsSync } = await import("node:fs");
+  const src = readFileSync(new URL("../app/actions.ts", import.meta.url), "utf8");
+  assert.match(src, /function must<T extends \{ error: \{ message\?: string \} \| null \}>\(result: T\): T \{\n  if \(result\.error\) \{/);
+  assert.match(src, /throw new Error\("That change could not be saved\."\)/);
+  const boundary = new URL("../app/(app)/error.tsx", import.meta.url);
+  assert.ok(existsSync(boundary));
+  const ui = readFileSync(boundary, "utf8");
+  assert.match(ui, /^"use client";/);
+  assert.match(ui, /it was not saved/);
+  assert.doesNotMatch(ui, /error\.message|\.message\}/, "the boundary must not echo internal error messages");
+});

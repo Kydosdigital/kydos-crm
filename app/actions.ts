@@ -16,6 +16,19 @@ import { taskDueAt } from "@/lib/task-dates";
 
 const s = (fd: FormData, k: string) => (String(fd.get(k) ?? "").trim() || null);
 
+/**
+ * Fails the action when its database write failed. A thrown action answers with an error status, so the
+ * toast host shows "Something went wrong" instead of "Saved", and app/(app)/error.tsx explains that the
+ * change was not made. The database message goes to the server log only.
+ */
+function must<T extends { error: { message?: string } | null }>(result: T): T {
+  if (result.error) {
+    console.error("[action] write failed:", result.error.message ?? result.error);
+    throw new Error("That change could not be saved.");
+  }
+  return result;
+}
+
 /** True only when the contact exists inside the given workspace (KD-049). */
 async function contactInWorkspace(db: Awaited<ReturnType<typeof supabaseServer>>, wsId: string, contactId: string) {
   const { data } = await db.from("contacts").select("id").eq("id", contactId).eq("workspace_id", wsId).maybeSingle();
@@ -187,7 +200,7 @@ export async function addTag(fd: FormData) {
   if (!(await contactInWorkspace(db, ws.id, id))) return;
   const { data: c } = await db.from("contacts").select("tags").eq("id", id).eq("workspace_id", ws.id).single();
   if (!c || c.tags.includes(tag)) return;
-  await db.from("contacts").update({ tags: [...c.tags, tag] }).eq("id", id).eq("workspace_id", ws.id);
+  must(await db.from("contacts").update({ tags: [...c.tags, tag] }).eq("id", id).eq("workspace_id", ws.id));
   await fireTrigger(ws.id, id, { type: "tag_added", tag });
   revalidatePath(`/contacts/${id}`);
 }
@@ -224,7 +237,7 @@ export async function addTask(fd: FormData) {
 export async function toggleTask(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  await db.from("tasks").update({ done: fd.get("done") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await db.from("tasks").update({ done: fd.get("done") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath(`/contacts/${String(fd.get("contact_id"))}`);
 }
 
@@ -265,14 +278,14 @@ export async function createOpportunity(fd: FormData) {
   const { data: stage } = await db.from("stages").select("id,pipeline_id").eq("id", String(fd.get("stage_id"))).eq("workspace_id", ws.id).maybeSingle();
   if (!stage) return;
   if (!(await contactInWorkspace(db, ws.id, String(fd.get("contact_id"))))) return;
-  await db.from("opportunities").insert({
+  must(await db.from("opportunities").insert({
     workspace_id: ws.id,
     contact_id: String(fd.get("contact_id")),
     pipeline_id: stage.pipeline_id,
     stage_id: stage.id,
     title: s(fd, "title") ?? "New opportunity",
     value: Number(fd.get("value") ?? 0) || 0,
-  });
+  }));
   revalidatePath("/pipeline");
 }
 
@@ -286,7 +299,7 @@ export async function createPipeline(fd: FormData) {
   const all = [...(open.length ? open : ["New", "Contacted", "Proposal"]), "Won", "Lost"];
   const { data: p } = await db.from("pipelines").insert({ workspace_id: ws.id, name }).select("id").single();
   if (!p) redirect("/pipeline?error=" + encodeURIComponent("Could not create the pipeline."));
-  await db.from("stages").insert(all.map((n, i) => ({ workspace_id: ws.id, pipeline_id: p.id, name: n, position: i })));
+  must(await db.from("stages").insert(all.map((n, i) => ({ workspace_id: ws.id, pipeline_id: p.id, name: n, position: i }))));
   await logActivity(ws.id, "user", `created pipeline ${name}`, "pipeline", p.id);
   revalidatePath("/pipeline");
   redirect("/pipeline?p=" + p.id);
@@ -300,7 +313,7 @@ export async function deletePipeline(fd: FormData) {
   if ((count ?? 0) > 0) redirect("/pipeline?p=" + id + "&error=" + encodeURIComponent("Move or delete this pipeline's opportunities first."));
   const { count: total } = await db.from("pipelines").select("id", { count: "exact", head: true }).eq("workspace_id", ws.id);
   if ((total ?? 0) <= 1) redirect("/pipeline?error=" + encodeURIComponent("You need at least one pipeline."));
-  await db.from("pipelines").delete().eq("id", id).eq("workspace_id", ws.id);
+  must(await db.from("pipelines").delete().eq("id", id).eq("workspace_id", ws.id));
   revalidatePath("/pipeline");
   redirect("/pipeline");
 }
@@ -315,7 +328,7 @@ export async function moveOpportunity(fd: FormData) {
   const { data: stage } = await db.from("stages").select("name,pipeline_id").eq("id", stageId).eq("workspace_id", ws.id).maybeSingle();
   if (!stage) return;
   const status = stage.name === "Won" ? "won" : stage.name === "Lost" ? "lost" : "open";
-  const { data: opp } = await db.from("opportunities").update({ stage_id: stageId, pipeline_id: stage.pipeline_id, status, closed_at: status === "open" ? null : new Date().toISOString() }).eq("id", oppId).eq("workspace_id", ws.id).select("contact_id,value").maybeSingle();
+  const { data: opp } = must(await db.from("opportunities").update({ stage_id: stageId, pipeline_id: stage.pipeline_id, status, closed_at: status === "open" ? null : new Date().toISOString() }).eq("id", oppId).eq("workspace_id", ws.id).select("contact_id,value").maybeSingle());
   if (opp) {
     await fireTrigger(ws.id, opp.contact_id, { type: "stage_changed", stage_id: stageId });
     if (status === "won" || status === "lost") await fireTrigger(ws.id, opp.contact_id, { type: status === "won" ? "deal_won" : "deal_lost" });
@@ -355,10 +368,10 @@ export async function createFromPreset(fd: FormData) {
   const { parseSteps, triggerConfig } = await import("@/lib/automationSteps");
   const pr = PRESETS.find((x) => x.key === String(fd.get("key")));
   if (!pr) return;
-  const { data: a } = await db.from("automations").insert({ workspace_id: ws.id, name: pr.name, trigger_type: pr.trigger_type, trigger_config: triggerConfig(pr.trigger_type, pr.trigger_value), active: false }).select("id").single();
+  const { data: a } = must(await db.from("automations").insert({ workspace_id: ws.id, name: pr.name, trigger_type: pr.trigger_type, trigger_config: triggerConfig(pr.trigger_type, pr.trigger_value), active: false }).select("id").single());
   if (!a) return;
   const steps = parseSteps(pr.steps).map((st, position) => ({ automation_id: a.id, workspace_id: ws.id, position, ...st }));
-  if (steps.length) await db.from("automation_steps").insert(steps);
+  if (steps.length) must(await db.from("automation_steps").insert(steps));
   redirect(`/automations/${a.id}`);
 }
 
@@ -384,7 +397,7 @@ export async function updateAutomation(fd: FormData) {
 export async function deleteAutomation(fd: FormData) {
   const { ws } = await requireAdmin();
   const id = String(fd.get("id"));
-  await (await supabaseServer()).from("automations").delete().eq("id", id).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("automations").delete().eq("id", id).eq("workspace_id", ws.id));
   await logActivity(ws.id, "user", "deleted automation", "automation", id);
   redirect("/automations");
 }
@@ -394,16 +407,16 @@ export async function duplicateAutomation(fd: FormData) {
   const id = String(fd.get("id"));
   const { data: a } = await db.from("automations").select("*").eq("id", id).eq("workspace_id", ws.id).single();
   if (!a) return;
-  const { data: n } = await db.from("automations").insert({ workspace_id: ws.id, name: `${a.name} (copy)`, trigger_type: a.trigger_type, trigger_config: a.trigger_config, active: false }).select("id").single();
+  const { data: n } = must(await db.from("automations").insert({ workspace_id: ws.id, name: `${a.name} (copy)`, trigger_type: a.trigger_type, trigger_config: a.trigger_config, active: false }).select("id").single());
   const { data: st } = await db.from("automation_steps").select("*").eq("automation_id", id).order("position");
-  if (n && st?.length) await db.from("automation_steps").insert(st.map((x) => ({ automation_id: n.id, workspace_id: ws.id, position: x.position, type: x.type, config: x.config })));
+  if (n && st?.length) must(await db.from("automation_steps").insert(st.map((x) => ({ automation_id: n.id, workspace_id: ws.id, position: x.position, type: x.type, config: x.config }))));
   revalidatePath("/automations");
 }
 
 export async function toggleAutomation(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  await db.from("automations").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await db.from("automations").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/automations");
 }
 
@@ -425,7 +438,7 @@ export async function updateContact(fd: FormData) {
 export async function deleteContact(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  await db.from("contacts").delete().eq("id", String(fd.get("contact_id"))).eq("workspace_id", ws.id);
+  must(await db.from("contacts").delete().eq("id", String(fd.get("contact_id"))).eq("workspace_id", ws.id));
   redirect("/contacts");
 }
 
@@ -441,16 +454,16 @@ export async function mergeContact(fd: FormData) {
   if (!other || !keep || other.id === keep.id) redirect(`/contacts/${keepId}?error=Duplicate not found`);
   const admin = supabaseAdmin();
   for (const t of ["messages", "notes", "tasks", "opportunities", "automation_runs"]) {
-    await admin.from(t).update({ contact_id: keep.id }).eq("contact_id", other.id).eq("workspace_id", ws.id);
+    must(await admin.from(t).update({ contact_id: keep.id }).eq("contact_id", other.id).eq("workspace_id", ws.id));
   }
-  await admin.from("contacts").delete().eq("id", other.id).eq("workspace_id", ws.id);
-  await admin.from("contacts").update({
+  must(await admin.from("contacts").delete().eq("id", other.id).eq("workspace_id", ws.id));
+  must(await admin.from("contacts").update({
     email: keep.email ?? other.email, phone: keep.phone ?? other.phone, company: keep.company ?? other.company,
     first_name: keep.first_name ?? other.first_name, last_name: keep.last_name ?? other.last_name,
     tags: Array.from(new Set([...(keep.tags ?? []), ...(other.tags ?? [])])),
     email_opt_out: keep.email_opt_out || other.email_opt_out, sms_opt_out: keep.sms_opt_out || other.sms_opt_out,
     consent_note: keep.consent_note ?? other.consent_note,
-  }).eq("id", keep.id).eq("workspace_id", ws.id);
+  }).eq("id", keep.id).eq("workspace_id", ws.id));
   redirect(`/contacts/${keep.id}`);
 }
 
@@ -471,7 +484,7 @@ export async function sendBroadcast(fd: FormData) {
   const sendAt = s(fd, "send_at");
   if (sendAt) {
     const when = new Date(new Date(sendAt + "Z").getTime() - londonOffsetMs(sendAt));
-    await db.from("scheduled_sends").insert({ workspace_id: ws.id, tag: listId ? null : tag, list_id: listId || null, send_at: when.toISOString(), repeat: ["weekly","fortnightly","monthly"].includes(String(fd.get("repeat"))) ? String(fd.get("repeat")) : "none", ...msg });
+    must(await db.from("scheduled_sends").insert({ workspace_id: ws.id, tag: listId ? null : tag, list_id: listId || null, send_at: when.toISOString(), repeat: ["weekly","fortnightly","monthly"].includes(String(fd.get("repeat"))) ? String(fd.get("repeat")) : "none", ...msg }));
     await logActivity(ws.id, "user", `scheduled ${channel} campaign`, "broadcast", undefined, subject ?? template ?? body?.slice(0, 40));
     redirect(`/broadcast?scheduled=1`);
   }
@@ -492,7 +505,7 @@ function londonOffsetMs(local: string) {
 }
 export async function cancelScheduled(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("scheduled_sends").update({ status: "cancelled" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "scheduled");
+  must(await (await supabaseServer()).from("scheduled_sends").update({ status: "cancelled" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "scheduled"));
   revalidatePath("/broadcast");
 }
 
@@ -507,7 +520,7 @@ export async function saveTemplate(fd: FormData) {
 export async function deleteTemplate(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  await db.from("email_templates").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await db.from("email_templates").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/templates");
 }
 
@@ -583,12 +596,12 @@ export async function saveKnowledge(fd: FormData) {
 }
 export async function deleteKnowledge(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("knowledge_items").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("knowledge_items").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/knowledge");
 }
 export async function toggleKnowledge(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("knowledge_items").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("knowledge_items").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/knowledge");
 }
 
@@ -598,15 +611,15 @@ export async function createDraft(fd: FormData) {
   const body = s(fd, "body");
   if (!body) return;
   if (!(await contactInWorkspace(db, ws.id, String(fd.get("contact_id"))))) return;
-  await db.from("agent_drafts").insert({
+  must(await db.from("agent_drafts").insert({
     workspace_id: ws.id, contact_id: String(fd.get("contact_id")), channel: String(fd.get("channel")), subject: s(fd, "subject"), body,
     state: s(fd, "state"), tactic: s(fd, "tactic"), source: "manual", status: "pending",
-  });
+  }));
   revalidatePath("/agent");
 }
 export async function editDraft(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("agent_drafts").update({ subject: s(fd, "subject"), body: s(fd, "body") ?? "" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "pending");
+  must(await (await supabaseServer()).from("agent_drafts").update({ subject: s(fd, "subject"), body: s(fd, "body") ?? "" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "pending"));
   revalidatePath("/agent");
 }
 export async function approveDraft(fd: FormData) {
@@ -621,12 +634,12 @@ export async function approveDraft(fd: FormData) {
 }
 export async function rejectDraft(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("agent_drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("agent_drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/agent");
 }
 export async function setAgentMode(fd: FormData) {
   const { ws } = await requireAdmin();
-  await (await supabaseServer()).from("workspaces").update({ agent_mode: String(fd.get("mode")) }).eq("id", ws.id);
+  must(await (await supabaseServer()).from("workspaces").update({ agent_mode: String(fd.get("mode")) }).eq("id", ws.id));
   revalidatePath("/agent");
 }
 export async function askAgentToDraft(fd: FormData) {
@@ -646,12 +659,12 @@ export async function saveField(fd: FormData) {
   if (!label) return;
   const key = (s(fd, "key") ?? label).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
   const options = (s(fd, "options") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  await (await supabaseServer()).from("custom_fields").upsert({ workspace_id: ws.id, key, label, type: String(fd.get("type") ?? "text"), options }, { onConflict: "workspace_id,key" });
+  must(await (await supabaseServer()).from("custom_fields").upsert({ workspace_id: ws.id, key, label, type: String(fd.get("type") ?? "text"), options }, { onConflict: "workspace_id,key" }));
   revalidatePath("/lists");
 }
 export async function deleteField(fd: FormData) {
   const { ws } = await requireAdmin();
-  await (await supabaseServer()).from("custom_fields").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("custom_fields").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/lists");
 }
 export async function saveCustomValues(fd: FormData) {
@@ -661,7 +674,7 @@ export async function saveCustomValues(fd: FormData) {
   const { data: fields } = await db.from("custom_fields").select("key").eq("workspace_id", ws.id);
   const custom: Record<string, string> = {};
   for (const f of fields ?? []) { const v = s(fd, `cf_${f.key}`); if (v) custom[f.key] = v; }
-  await db.from("contacts").update({ custom }).eq("id", id).eq("workspace_id", ws.id);
+  must(await db.from("contacts").update({ custom }).eq("id", id).eq("workspace_id", ws.id));
   revalidatePath(`/contacts/${id}`);
 }
 export async function saveList(fd: FormData) {
@@ -674,12 +687,12 @@ export async function saveList(fd: FormData) {
     created_within_days: Number(fd.get("created_within_days")) || undefined,
     field: s(fd, "field") ?? undefined, q: s(fd, "q") ?? undefined,
   };
-  await (await supabaseServer()).from("smart_lists").insert({ workspace_id: ws.id, name: s(fd, "name") ?? "List", filter });
+  must(await (await supabaseServer()).from("smart_lists").insert({ workspace_id: ws.id, name: s(fd, "name") ?? "List", filter }));
   revalidatePath("/lists");
 }
 export async function deleteList(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("smart_lists").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("smart_lists").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/lists");
 }
 export async function enrolList(fd: FormData) {
@@ -701,7 +714,7 @@ export async function enrolList(fd: FormData) {
 export async function setBookingOutcome(fd: FormData) {
   const { ws } = await requireStaff();
   const id = String(fd.get("booking_id"));
-  await (await supabaseServer()).from("bookings").update({ status: String(fd.get("status")) }).eq("id", id).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("bookings").update({ status: String(fd.get("status")) }).eq("id", id).eq("workspace_id", ws.id));
   revalidatePath(`/contacts/${String(fd.get("contact_id"))}`);
 }
 
@@ -724,18 +737,18 @@ export async function saveForm(fd: FormData) {
     tags: (s(fd, "tags") ?? "").split(",").map((x) => x.trim()).filter(Boolean), fields,
     exit_intent: fd.get("exit_intent") === "on", popup_delay_seconds: Number(fd.get("popup_delay_seconds")) || 0, active: true,
   };
-  await (await supabaseServer()).from("hosted_forms").upsert(row, { onConflict: "workspace_id,slug" });
+  must(await (await supabaseServer()).from("hosted_forms").upsert(row, { onConflict: "workspace_id,slug" }));
   await logActivity(ws.id, "user", "saved form", "form", slug);
   revalidatePath("/forms");
 }
 export async function toggleForm(fd: FormData) {
   const { ws } = await requireAdmin();
-  await (await supabaseServer()).from("hosted_forms").update({ active: fd.get("active") === "1" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("hosted_forms").update({ active: fd.get("active") === "1" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/forms");
 }
 export async function deleteForm(fd: FormData) {
   const { ws } = await requireAdmin();
-  await (await supabaseServer()).from("hosted_forms").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("hosted_forms").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/forms");
 }
 
@@ -778,14 +791,14 @@ export async function inviteMember(fd: FormData) {
 export async function removeMember(fd: FormData) {
   const { ws } = await requireAdmin();
   const uid = String(fd.get("user_id"));
-  await supabaseAdmin().from("workspace_members").delete().eq("workspace_id", ws.id).eq("user_id", uid).neq("role", "owner");
+  must(await supabaseAdmin().from("workspace_members").delete().eq("workspace_id", ws.id).eq("user_id", uid).neq("role", "owner"));
   await logActivity(ws.id, "user", "removed team member", "team", uid);
   revalidatePath("/team");
 }
 export async function assignContact(fd: FormData) {
   const { ws } = await requireStaff();
   const id = String(fd.get("contact_id"));
-  await (await supabaseServer()).from("contacts").update({ owner_id: String(fd.get("owner_id")) || null }).eq("id", id).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("contacts").update({ owner_id: String(fd.get("owner_id")) || null }).eq("id", id).eq("workspace_id", ws.id));
   revalidatePath(`/contacts/${id}`);
 }
 
@@ -798,7 +811,7 @@ export async function saveSnippet(fd: FormData) {
 }
 export async function deleteSnippet(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("snippets").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("snippets").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/snippets");
 }
 
@@ -863,7 +876,7 @@ export async function sendInvoice(fd: FormData) {
 export async function setInvoiceStatus(fd: FormData) {
   const { ws } = await requireStaff();
   const status = String(fd.get("status"));
-  await (await supabaseServer()).from("invoices").update({ status, ...(status === "paid" ? { paid_at: new Date().toISOString() } : {}) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("invoices").update({ status, ...(status === "paid" ? { paid_at: new Date().toISOString() } : {}) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/invoices");
 }
 
@@ -907,7 +920,7 @@ export async function cancelRetainer(fd: FormData) {
   const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).single();
   if (!r) return;
   if (r.stripe_subscription_id) await (await import("@/lib/stripe")).cancelStripeSubscription(r.stripe_subscription_id);
-  await db.from("retainers").update({ status: "cancelled" }).eq("id", r.id).eq("workspace_id", ws.id);
+  must(await db.from("retainers").update({ status: "cancelled" }).eq("id", r.id).eq("workspace_id", ws.id));
   await logActivity(ws.id, "user", "cancelled retainer", "retainer", r.id);
   revalidatePath("/retainers");
 }
@@ -945,7 +958,7 @@ export async function sendProposal(fd: FormData) {
 }
 export async function deleteProposal(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("proposals").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("proposals").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/proposals");
 }
 
@@ -963,22 +976,22 @@ export async function savePost(fd: FormData) {
 }
 export async function setPostStatus(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("content_posts").update({ status: String(fd.get("status")) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("content_posts").update({ status: String(fd.get("status")) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/calendar");
 }
 export async function deletePost(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("content_posts").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("content_posts").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/calendar");
 }
 export async function createShare(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("calendar_shares").insert({ workspace_id: ws.id, client: s(fd, "client") ?? "Kydos Digital" });
+  must(await (await supabaseServer()).from("calendar_shares").insert({ workspace_id: ws.id, client: s(fd, "client") ?? "Kydos Digital" }));
   revalidatePath("/calendar");
 }
 export async function deleteShare(fd: FormData) {
   const { ws } = await requireStaff();
-  await (await supabaseServer()).from("calendar_shares").delete().eq("token", String(fd.get("token"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("calendar_shares").delete().eq("token", String(fd.get("token"))).eq("workspace_id", ws.id));
   revalidatePath("/calendar");
 }
 
@@ -996,7 +1009,7 @@ export async function bulkTag(fd: FormData) {
   let n = 0;
   for (const c of rows ?? []) {
     if ((c.tags ?? []).includes(tag!)) continue;
-    await db.from("contacts").update({ tags: [...(c.tags ?? []), tag] }).eq("id", c.id).eq("workspace_id", ws.id);
+    must(await db.from("contacts").update({ tags: [...(c.tags ?? []), tag] }).eq("id", c.id).eq("workspace_id", ws.id));
     await fireTrigger(ws.id, c.id, { type: "tag_added", tag: tag! });
     n++;
   }
@@ -1028,7 +1041,7 @@ export async function bulkDelete(fd: FormData) {
   const db = await supabaseServer();
   const list = ids(fd);
   if (!list.length) redirect("/contacts?error=" + encodeURIComponent("Select contacts first"));
-  await db.from("contacts").delete().eq("workspace_id", ws.id).in("id", list);
+  must(await db.from("contacts").delete().eq("workspace_id", ws.id).in("id", list));
   await logActivity(ws.id, "user", `bulk deleted ${list.length} contacts`, "contact");
   redirect(`/contacts?done=${encodeURIComponent(`Deleted ${list.length} contact${list.length === 1 ? "" : "s"}`)}`);
 }
@@ -1036,7 +1049,7 @@ export async function bulkDelete(fd: FormData) {
 export async function setLostReason(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
-  await db.from("opportunities").update({ lost_reason: s(fd, "lost_reason") ?? null }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await db.from("opportunities").update({ lost_reason: s(fd, "lost_reason") ?? null }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/pipeline");
 }
 
@@ -1077,6 +1090,6 @@ export async function addTrackingNumber(fd: FormData) {
 }
 export async function removeTrackingNumber(fd: FormData) {
   const { ws } = await requireAdmin();
-  await (await supabaseServer()).from("tracking_numbers").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
+  must(await (await supabaseServer()).from("tracking_numbers").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/call-tracking");
 }
