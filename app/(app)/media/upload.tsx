@@ -15,7 +15,7 @@ export default function MediaUpload({workspace,folders}:{workspace:string;folder
  const {error:meta}=await client.from("media_assets").insert({id,workspace_id:workspace,folder_id:folder||null,name:file.name,object_path:path,mime_type:file.type,size_bytes:file.size});
  if(meta){errors.push(file.name+": "+meta.message);continue;}
  const {error}=await client.storage.from("crm-media").upload(path,file,{contentType:file.type,upsert:false});
- if(error){const cleanup=await client.from("media_assets").delete().eq("id",id).eq("workspace_id",workspace);errors.push(file.name+": "+error.message+(cleanup.error?" (metadata cleanup failed)":""));}else count++;
+ if(error){errors.push(file.name+": "+error.message+" (upload record retained for safe reconciliation)");}else count++;
  }}catch(e){errors.push(String(e));}finally{lock.current=false;setBusy(false);setMessage(count+" uploaded. "+errors.join("; "));router.refresh();if(input.current)input.current.value="";}
  }
  async function createFolder(){if(lock.current||!name.trim())return;lock.current=true;setBusy(true);try{const {error}=await db().from("media_folders").insert({workspace_id:workspace,name:name.trim()});setMessage(error?error.message:"Folder created");if(!error){setName("");router.refresh();}}catch(e){setMessage(String(e));}finally{lock.current=false;setBusy(false);}}
