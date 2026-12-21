@@ -917,20 +917,22 @@ export async function savePost(fd: FormData) {
   const { ws } = await requireStaff();
   const at = s(fd, "scheduled_at");
   if (!at) redirect("/calendar?error=Pick a date and time");
-  await (await supabaseServer()).from("content_posts").insert({
+  const db = await supabaseServer();
+  const { error } = await db.from("content_posts").insert({
     workspace_id: ws.id, client: s(fd, "client") ?? "Kydos Digital", platform: s(fd, "platform") ?? "facebook", caption: s(fd, "caption")!, media_url: s(fd, "media_url"),
     scheduled_at: new Date(new Date(at + "Z").getTime() - londonOffsetMs(at)).toISOString(), status: fd.get("for_approval") === "on" ? "awaiting_approval" : "draft",
   });
+  if (error) redirect("/calendar?error=" + encodeURIComponent("Unable to save post: " + error.message));
   revalidatePath("/calendar");
 }
 export async function setPostStatus(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("content_posts").update({ status: String(fd.get("status")) }).eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("content_posts").update({ status: String(fd.get("status")) }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/calendar");
 }
 export async function deletePost(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("content_posts").delete().eq("id", String(fd.get("id")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("content_posts").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id);
   revalidatePath("/calendar");
 }
 export async function createShare(fd: FormData) {
@@ -939,8 +941,8 @@ export async function createShare(fd: FormData) {
   revalidatePath("/calendar");
 }
 export async function deleteShare(fd: FormData) {
-  await requireStaff();
-  await (await supabaseServer()).from("calendar_shares").delete().eq("token", String(fd.get("token")));
+  const { ws } = await requireStaff();
+  await (await supabaseServer()).from("calendar_shares").delete().eq("token", String(fd.get("token"))).eq("workspace_id", ws.id);
   revalidatePath("/calendar");
 }
 
