@@ -205,7 +205,7 @@ revoke all on function public.guard_dispatched_post(),public.guard_dispatched_me
 
 create function public.queue_meta_post(p_workspace uuid,p_user uuid,p_post uuid,p_accounts uuid[],p_immediate boolean)
 returns integer language plpgsql security invoker set search_path='' as $$
-declare p public.content_posts%rowtype; a record; d uuid; n int:=0; media_count int; media_type text; ready_count int; due timestamptz;
+declare p public.content_posts%rowtype; destination record; d uuid; n int:=0; media_count int; media_type text; ready_count int; due timestamptz;
 begin
  if not exists(select 1 from public.workspace_members where workspace_id=p_workspace and user_id=p_user and role in ('owner','admin')) then raise exception 'Forbidden'; end if;
  if coalesce(cardinality(p_accounts),0) not between 1 and 10 then raise exception 'Invalid destinations'; end if;
@@ -221,10 +221,10 @@ begin
  if due<now()-interval '1 minute' or due>now()+interval '90 days' then raise exception 'Invalid publishing date'; end if;
  if (select count(*) from public.social_accounts a join public.social_account_credentials c on c.workspace_id=a.workspace_id and c.account_id=a.id
  where a.workspace_id=p_workspace and a.id=any(p_accounts) and a.platform in ('facebook','instagram') and a.connection_status='connected' and c.encrypted_token is not null)<>cardinality(p_accounts) then raise exception 'Invalid destinations'; end if;
- for a in select id,platform from public.social_accounts where workspace_id=p_workspace and id=any(p_accounts) order by id loop
-  if a.platform='instagram' and (media_count<>1 or media_type<>'image/jpeg') then raise exception 'Instagram pilot requires one JPEG'; end if;
-  if a.platform='facebook' and media_count=1 and media_type not in ('image/jpeg','image/png') then raise exception 'Facebook pilot requires JPEG or PNG'; end if;
-  insert into public.post_destinations(workspace_id,post_id,account_id,status) values(p_workspace,p_post,a.id,'queued') returning id into d;
+ for destination in select id,platform from public.social_accounts where workspace_id=p_workspace and id=any(p_accounts) order by id loop
+  if destination.platform='instagram' and (media_count<>1 or media_type<>'image/jpeg') then raise exception 'Instagram pilot requires one JPEG'; end if;
+  if destination.platform='facebook' and media_count=1 and media_type not in ('image/jpeg','image/png') then raise exception 'Facebook pilot requires JPEG or PNG'; end if;
+  insert into public.post_destinations(workspace_id,post_id,account_id,status) values(p_workspace,p_post,destination.id,'queued') returning id into d;
   insert into public.publishing_jobs(workspace_id,destination_id,run_at,status) values(p_workspace,d,due,'queued');
   n:=n+1;
  end loop;

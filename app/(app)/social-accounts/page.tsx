@@ -1,7 +1,7 @@
 import {requireStaff} from "@/lib/workspace";
 import {supabaseServer} from "@/lib/supabase/server";
 import {Page,PageHeader,Card,Alert,Badge} from "@/components/ui";
-import {metaSession} from "@/lib/meta-session";
+import {metaSession,metaAdminSession} from "@/lib/meta-session";
 import {isUuid} from "@/lib/meta-connection";
 import Link from "next/link";
 
@@ -14,6 +14,7 @@ export default async function SocialAccounts({searchParams}:{searchParams:Promis
  const {data,error}=await db.from("social_accounts").select("id,platform,display_name,connection_status,created_at").eq("workspace_id",ws.id).order("created_at");
  const accounts=data??[];
  const pilot=await metaSession();
+ const safetyAdmin=pilot??await metaAdminSession();
  let choices:{id:string;platform:string;display_name:string}[]=[];
  if(pilot&&session&&isUuid(session)){
   const {data:pending}=await pilot.admin.from("meta_connect_sessions").select("id").eq("workspace_id",ws.id).eq("id",session).eq("user_id",pilot.user).eq("status","ready").gt("expires_at",new Date().toISOString()).maybeSingle();
@@ -30,6 +31,6 @@ export default async function SocialAccounts({searchParams}:{searchParams:Promis
  {pilot&&!error&&<form action="/api/social/meta/start" method="post" className="mt-4"><button className="btn btn-primary">Connect Facebook or Instagram</button><p className="text-xs text-muted mt-2">Choose the Pages and professional Instagram accounts you manage. Only selected accounts will be connected to this workspace.</p></form>}
  {!pilot&&<p className="text-xs text-muted">Meta connection is not enabled for this workspace.</p>}</Card>
  {!!choices.length&&<Card><h2 className="font-semibold mb-2">Choose publishing accounts</h2><form action="/api/social/meta/select" method="post" className="flex flex-col gap-3"><input type="hidden" name="session" value={session}/>{choices.map(c=><label key={c.id} className="check-row"><input type="checkbox" name="candidate" value={c.id} className="checkbox"/><span>{c.display_name} ({c.platform})</span></label>)}<button className="btn btn-primary">Connect selected accounts</button></form></Card>}
- <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{platforms.map(([key,name])=><Card key={key}><h2 className="font-semibold">{name}</h2>{accounts.filter(a=>a.platform===key).map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span>{a.display_name}</span><Badge tone="outline">{a.connection_status}</Badge>{pilot&&["facebook","instagram"].includes(key)&&a.connection_status==="connected"&&<form action="/api/social/meta/disconnect" method="post"><input type="hidden" name="account" value={a.id}/><button className="btn btn-secondary">Disconnect</button></form>}</div>)}{!accounts.some(a=>a.platform===key)&&<p className="text-sm text-muted">No accounts recorded</p>}{!["facebook","instagram"].includes(key)&&<p className="text-xs text-muted">Connection setup not yet available</p>}</Card>)}</div>
+ <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{platforms.map(([key,name])=><Card key={key}><h2 className="font-semibold">{name}</h2>{accounts.filter(a=>a.platform===key).map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span>{a.display_name}</span><Badge tone="outline">{a.connection_status}</Badge>{safetyAdmin&&["facebook","instagram"].includes(key)&&a.connection_status==="connected"&&<form action="/api/social/meta/disconnect" method="post"><input type="hidden" name="account" value={a.id}/><button className="btn btn-secondary">Disconnect</button></form>}</div>)}{!accounts.some(a=>a.platform===key)&&<p className="text-sm text-muted">No accounts recorded</p>}{!["facebook","instagram"].includes(key)&&<p className="text-xs text-muted">Connection setup not yet available</p>}</Card>)}</div>
  </Page>;
 }

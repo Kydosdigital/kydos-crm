@@ -24,7 +24,7 @@ export function metaConfig(){
  }catch{return null;}
 }
 export type MetaConfig=NonNullable<ReturnType<typeof metaConfig>>;
-export const sameOrigin=(req:Request,c:MetaConfig)=>req.headers.get("origin")===c.origin&&new URL(req.url).origin===c.origin;
+export const sameOrigin=(req:Request,c:{origin:string})=>req.headers.get("origin")===c.origin&&new URL(req.url).origin===c.origin;
 export function loginUrl(c:MetaConfig,state:string){
  const u=new URL("https://www.facebook.com/"+c.version+"/dialog/oauth");
  u.search=new URLSearchParams({client_id:c.appId,config_id:c.configId,redirect_uri:c.callback,state,response_type:"code",override_default_response_type:"true"}).toString();

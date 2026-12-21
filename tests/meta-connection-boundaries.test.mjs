@@ -7,9 +7,9 @@ const sql=read("supabase/migrations/20261221130000_social_publishing_foundation.
 test("Meta pilot fails closed and authorises active workspace admins only",()=>{
  assert.match(impl,/META_PUBLISHING_ENABLED!=="true"/);
  assert.match(impl,/META_PUBLISHING_WORKSPACE_ID/);
- assert.match(read("lib/meta-session.ts"),/active.id!==config.workspace/);
+ assert.match(read("lib/meta-session.ts"),/active.id!==workspace/);
  assert.match(read("lib/meta-session.ts"),/role!=="owner"&&role!=="admin"/);
- for(const path of ["start","select","disconnect"])assert.match(read("app/api/social/meta/"+path+"/route.ts"),/sameOrigin\(req,s.config\)/);
+ for(const path of ["start","select","disconnect"])assert.match(read("app/api/social/meta/"+path+"/route.ts"),/sameOrigin\(req,s(?:\.config)?\)/);
 });
 test("callback consumes matching state once and binds to workspace and user",()=>{
  const cb=read("app/api/social/meta/callback/route.ts");

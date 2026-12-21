@@ -21,7 +21,10 @@ async function graph(c:MetaConfig,path:string,token:string,params?:Record<string
 export async function processMetaPublishing(post?:string){
  const config=publishingConfig();
  if(!config)return {mode:"disabled"};
- const db=supabaseAdmin(),workspace=config.workspace;
+ return executeMetaJob(config,supabaseAdmin(),post);
+}
+export async function executeMetaJob(config:MetaConfig,db:ReturnType<typeof supabaseAdmin>,post?:string){
+ const workspace=config.workspace;
  const {data,error}=await db.rpc("claim_meta_publish",{p_workspace:workspace,p_post:post??null});
  if(error)throw new Error("Could not claim publication");
  const claim=(data??[])[0] as Claim|undefined;

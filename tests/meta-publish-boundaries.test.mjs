@@ -5,7 +5,9 @@ const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const sql=read("supabase/migrations/20261221140000_atomic_post_media.sql"),worker=read("lib/meta-publish.ts");
 test("publishing separately disabled, admin and origin protected",()=>{
  assert.match(worker,/META_PUBLISHING_EXECUTION_ENABLED==="true"/);
- assert.match(read("app/api/social/meta/queue/route.ts"),/!publishingConfig\(\)\|\|!s\|\|!sameOrigin/);
+ const route=read("app/api/social/meta/queue/route.ts");
+ assert.match(route,/!s\|\|!sameOrigin/);
+ assert.match(route,/if\(!publishingConfig\(\)\)return new Response\("Publishing disabled"/);
  assert.match(sql,/status='approved' for update/);
  assert.match(sql,/Post already dispatched/);
 });

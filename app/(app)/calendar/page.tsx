@@ -6,7 +6,7 @@ import { Alert, Badge, Card, CardTitle, EmptyState, Field, Page, PageHeader, Sec
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
-import {metaSession} from "@/lib/meta-session";
+import {metaSession,metaAdminSession} from "@/lib/meta-session";
 import {publishingConfig} from "@/lib/meta-publish";
 
 const STATUS: Record<string, string> = { draft: "Draft", awaiting_approval: "Awaiting client", approved: "Approved", changes_requested: "Changes requested", published: "Published" };
@@ -33,6 +33,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
     }
   }
   const pilot=publishingConfig()?await metaSession():null;
+  const safetyAdmin=pilot??await metaAdminSession();
   const {data:allSocialAccounts}=await db.from("social_accounts").select("id,platform,display_name,connection_status").eq("workspace_id",ws.id).in("platform",["facebook","instagram"]);
   const publishingAccounts=pilot?(allSocialAccounts??[]).filter(a=>a.connection_status==="connected"):[];
   const socialNames=new Map((allSocialAccounts??[]).map(a=>[a.id,a.display_name+" ("+a.platform+")"]));
@@ -119,7 +120,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
                       </div>
                       {(previews.get(p.id)??[]).length>0&&<div className="mt-3 flex flex-wrap gap-2">{(previews.get(p.id)??[]).map(a=><div key={a.id} className="max-w-48"><a href={a.url} target="_blank" rel="noreferrer" className="link">{a.mime.startsWith("image/")? /* eslint-disable-next-line @next/next/no-img-element */ <img src={a.url} alt={a.name} loading="lazy" className="h-24 w-24 rounded object-cover"/>:a.name}</a>{a.mime.startsWith("video/")&&<video src={a.url} controls preload="metadata" className="max-h-40 max-w-full"/>}</div>)}</div>}
               {p.client_comment && <p className="alert alert-warning mt-3 !py-2 !text-xs"><MessageSquareQuote aria-hidden /><span>Client: {p.client_comment}</span></p>}
-              {!!byPost.get(p.id)?.length&&<div className="mt-3 border-t border-line pt-2 flex flex-col gap-2">{byPost.get(p.id)!.map(d=><span key={d.account_id} className="flex items-center gap-2">{socialNames.get(d.account_id)??"Publication destination"} <Badge tone={statusTone(d.status)}>{humanise(d.status)}</Badge></span>)}{pilot&&byPost.get(p.id)!.some(d=>d.status==="queued")&&<form action="/api/social/meta/queue" method="post"><input type="hidden" name="post" value={p.id}/><button name="mode" value="cancel" className="btn btn-secondary btn-sm">Cancel queued publication</button></form>}</div>}
+              {!!byPost.get(p.id)?.length&&<div className="mt-3 border-t border-line pt-2 flex flex-col gap-2">{byPost.get(p.id)!.map(d=><span key={d.account_id} className="flex items-center gap-2">{socialNames.get(d.account_id)??"Publication destination"} <Badge tone={statusTone(d.status)}>{humanise(d.status)}</Badge></span>)}{safetyAdmin&&byPost.get(p.id)!.some(d=>d.status==="queued")&&<form action="/api/social/meta/queue" method="post"><input type="hidden" name="post" value={p.id}/><button name="mode" value="cancel" className="btn btn-secondary btn-sm">Cancel queued publication</button></form>}</div>}
               {pilot&&p.status==="approved"&&!byPost.get(p.id)?.length&&!!publishingAccounts?.length&&<details className="mt-3 border-t border-line pt-2"><summary className="cursor-pointer font-semibold">Choose publishing destinations</summary><form action="/api/social/meta/queue" method="post" className="flex flex-col gap-2 mt-2"><input type="hidden" name="post" value={p.id}/>{publishingAccounts.map(a=><label key={a.id} className="check-row"><input type="checkbox" name="account" value={a.id}/><span>{a.display_name} ({a.platform})</span></label>)}<p className="text-xs text-muted">Pilot: Facebook text or one JPEG/PNG; Instagram one JPEG. Approved content will be sent to the selected accounts.</p><div className="flex flex-wrap gap-2"><button name="mode" value="scheduled" className="btn btn-secondary">Queue for scheduled time</button><button name="mode" value="now" className="btn btn-primary">Publish now</button></div></form></details>}
                     </div>
                   ))}
