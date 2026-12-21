@@ -18,7 +18,7 @@ export * from "./format";
 export function Page({ children, width = "default", className }: { children: ReactNode; width?: "default" | "narrow" | "full"; className?: string }) {
   // "narrow" keeps the same left edge as other pages and only limits the line length.
   return (
-    <div className={cn("animate-rise mx-auto w-full px-8 pb-16 pt-7", width === "full" ? "max-w-none" : "max-w-[1180px]", className)}>
+    <div className={cn("animate-rise mx-auto w-full px-4 pb-16 pt-5 sm:px-6 md:px-8 md:pt-7", width === "full" ? "max-w-none" : "max-w-[1180px]", className)}>
       {width === "narrow" ? <div className="max-w-3xl">{children}</div> : children}
     </div>
   );

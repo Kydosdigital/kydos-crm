@@ -35,11 +35,11 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
       {done && <Alert tone={done===of?"success":"warning"}>Provider accepted {done}{of ? ` of ${of}` : ""} contacts. {done!==of && "Review failed or uncertain outcomes before sending again."}</Alert>}
       {pilotConfigured && !emailPilotEnabled(ws.id) && <Alert tone="warning">Tagged email dispatch is paused for this workspace. You can still cancel queued campaigns.</Alert>}
       {pilotError && <Alert tone="danger">Campaign queue status unavailable. Check before submitting a replacement.</Alert>}
-      <div className="grid grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle icon={Users}>1. Audience</CardTitle>
-            <form className="flex items-end gap-2">
+            <form className="flex flex-wrap items-end gap-2">
               <Field label="Channel" className="w-40"><select name="channel" defaultValue={channel} className="select"><option value="email">Email</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></select></Field>
               {list ? <input type="hidden" name="list" value={list} /> : <Field label="Tag" className="flex-1"><input name="tag" defaultValue={tag} placeholder="Tag to message" className="input" /></Field>}
               <button className="btn btn-secondary">Check recipients</button>
@@ -54,7 +54,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               {pilot && <input type="hidden" name="request_key" value={randomUUID()} />}
               {list ? <><input type="hidden" name="list" value={list} /><p className="text-[13px] text-ink-2">Sending to smart list: <b className="font-semibold text-ink">{listName}</b></p></> : <Field label="Tag"><input name="tag" defaultValue={tag} placeholder="Tag" required className="input" /></Field>}
               {channel === "email" && <Field label="Subject"><input name="subject" placeholder="Subject" required className="input" /></Field>}
-              {channel === "whatsapp" && <div className="flex gap-3"><Field label="Template" className="flex-1"><input name="wa_template" placeholder="Approved template name, e.g. lead_followup" required className="input" /></Field><Field label="Language" className="w-28"><input name="wa_lang" defaultValue="en_GB" className="input" /></Field></div>}
+              {channel === "whatsapp" && <div className="flex flex-wrap gap-3"><Field label="Template" className="flex-1"><input name="wa_template" placeholder="Approved template name, e.g. lead_followup" required className="input" /></Field><Field label="Language" className="w-28"><input name="wa_lang" defaultValue="en_GB" className="input" /></Field></div>}
               <Field label={channel === "whatsapp" ? "Template variables" : "Message"}>
                 <textarea name="body" rows={channel === "email" ? 8 : 4} placeholder={channel === "whatsapp" ? "Template variables, one per line, filling {{1}}, {{2}} in order. You can use {{first_name}}." : channel === "sms" ? "Message (keep it short). You can use {{first_name}}. 'Reply STOP to opt out' is added for you." : "Message. You can use {{first_name}}."} required={channel !== "whatsapp"} className="textarea" />
               </Field>

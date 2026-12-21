@@ -51,13 +51,28 @@ export async function cancelStripeSubscription(subId: string) {
   return r.ok;
 }
 
-/** Verifies a Stripe-Signature header (t=...,v1=...) against STRIPE_WEBHOOK_SECRET, with a 5 minute tolerance. */
+/**
+ * Verifies a Stripe-Signature header (t=...,v1=...[,v1=...]) against STRIPE_WEBHOOK_SECRET, with a 5 minute tolerance.
+ * Stripe sends one v1 signature per active signing secret, so during a secret roll the header carries two;
+ * any one matching is enough, as Stripe's own libraries do.
+ */
 export function verifyStripe(raw: string, header: string | null) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret || !header) return false;
-  const parts = Object.fromEntries(header.split(",").map((kv) => kv.split("=") as [string, string]));
-  if (!parts.t || !parts.v1 || Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
-  const expected = createHmac("sha256", secret).update(`${parts.t}.${raw}`).digest("hex");
-  const a = Buffer.from(parts.v1), b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  let t = "";
+  const signatures: string[] = [];
+  for (const item of header.split(",")) {
+    const i = item.indexOf("=");
+    if (i < 1) continue;
+    const key = item.slice(0, i).trim(), value = item.slice(i + 1).trim();
+    if (key === "t") t = value;
+    else if (key === "v1" && value) signatures.push(value);
+  }
+  const ts = Number(t);
+  if (!t || !Number.isFinite(ts) || !signatures.length || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+  const b = Buffer.from(createHmac("sha256", secret).update(`${t}.${raw}`).digest("hex"));
+  return signatures.some((sig) => {
+    const a = Buffer.from(sig);
+    return a.length === b.length && timingSafeEqual(a, b);
+  });
 }

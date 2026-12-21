@@ -11,7 +11,7 @@ export function SidebarNav({ counts = {}, hidden = [] }: { counts?: Record<strin
     <nav aria-label="Main" className="flex flex-col gap-5">
       {NAV.map((group, gi) => (
         <div key={group.label ?? gi}>
-          {group.label && <div className="mb-1 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-side-muted/75">{group.label}</div>}
+          {group.label && <div className="mb-1 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-side-muted">{group.label}</div>}
           <ul className="flex flex-col gap-px">
             {group.items.filter((i) => !hidden.includes(i.href)).map(({ href, label, icon: Icon }) => {
               const active = pathname === href || pathname.startsWith(href + "/");

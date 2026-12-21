@@ -62,5 +62,5 @@ export function brandEmail(b: Brand, bodyText: string, opts: { unsubscribeUrl?: 
 
 /** Plain-text twin of the email (better deliverability, and for clients that block HTML). */
 export function brandText(b: Brand, bodyText: string, unsubscribeUrl?: string) {
-  return `${bodyText.replace(/\[button:\s*([^|\]]+)\|\s*(https?:\/\/[^\]\s]+)\s*\]/gi, "$1: $2")}${b.email_signature ? `\n\n${b.email_signature}` : ""}\n\n--\n${b.name}${b.business_address ? `, ${b.business_address}` : ""}${unsubscribeUrl ? `\nUnsubscribe: ${unsubscribeUrl}` : ""}`;
+  return `${bodyText.replace(/\[button:\s*([^|\]]+)\|\s*(https?:\/\/[^\]\s]+)\s*\]/gi, (_, label: string, url: string) => `${label.trim()}: ${url}`)}${b.email_signature ? `\n\n${b.email_signature}` : ""}\n\n--\n${b.name}${b.business_address ? `, ${b.business_address}` : ""}${unsubscribeUrl ? `\nUnsubscribe: ${unsubscribeUrl}` : ""}`;
 }

@@ -56,5 +56,5 @@ export function PipelineDnd({ children }: { children: React.ReactNode }) {
       root.removeEventListener("drop", drop);
     };
   }, []);
-  return <div ref={ref} className="-mx-8 flex gap-3 overflow-x-auto px-8 pb-4">{children}</div>;
+  return <div ref={ref} className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 md:-mx-8 md:px-8">{children}</div>;
 }
