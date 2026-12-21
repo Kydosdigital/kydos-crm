@@ -18,6 +18,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
     db.from("calendar_shares").select("*").eq("workspace_id", ws.id).order("created_at"),
   ]);
   const posts = (allPosts ?? []).filter(p => (!status || p.status === status) && (!platform || p.platform === platform) && (!q || (p.client + " " + p.caption).toLowerCase().includes(q.toLowerCase())));
+  const {data: mediaAssets} = await db.from("media_assets").select("id,name,mime_type").eq("workspace_id",ws.id).order("created_at",{ascending:false}).limit(100);
   const app = process.env.NEXT_PUBLIC_APP_URL ?? "";
   const day = (d: string) => new Date(d).toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short" });
   const time = (d: string) => new Date(d).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
@@ -113,6 +114,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
               </div>
               <Field label="Scheduled for"><input name="scheduled_at" type="datetime-local" required className="input" /></Field>
               <Field label="Caption"><textarea name="caption" required rows={4} placeholder="Caption" className="textarea" /></Field>
+              <fieldset className="flex flex-col gap-2"><legend className="text-sm font-semibold">Choose from Media Library (up to 10)</legend><div className="max-h-48 overflow-auto rounded border border-line p-2">{(mediaAssets??[]).map(a=><label key={a.id} className="check-row"><input type="checkbox" name="asset_ids" value={a.id} className="checkbox"/><span>{a.name}</span></label>)}{!mediaAssets?.length&&<p className="text-xs text-muted">No uploaded media available.</p>}</div><Link href="/media" className="link">Upload or manage media</Link></fieldset>
               <Field label="Media link"><input name="media_url" placeholder="Image or video link (optional)" className="input" /></Field>
               <label className="check-row"><input type="checkbox" name="for_approval" className="checkbox" />Ready for client approval</label>
               <button className="btn btn-primary">Add post</button>
