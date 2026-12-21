@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../lib/automation.ts", import.meta.url), "u
 const code = stripTypeScriptTypes(source).replace(/^import .*;$/gm, "").replace(/^export /gm, "");
 const run = { id: "run-a", workspace_id: "a", contact_id: "contact-a", automation_id: "auto-a", step_position: 0, started_at: "2026-01-01", context: null };
 const good = data => ({ data, error: null });
-function setup(overrides = {}) {
+function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
   const queries = [], sends = [];
   const db = { from(table) {
     const q = { table, filters: [], op: "read" }; queries.push(q);
@@ -18,8 +18,8 @@ function setup(overrides = {}) {
     }};
     return chain;
   }};
-  const api = new Function("supabaseAdmin","baseRender","unsubToken","sendEmail","notifyOwner", code + "\nreturn {fireTrigger,processDueRuns};")(
-    () => db, value => value, () => "test", async (...v) => { sends.push(v); }, async () => {});
+  const api = new Function("supabaseAdmin","baseRender","unsubToken","sendEmail","sendSms","sendWhatsAppTemplate","notifyOwner", code + "\nreturn {fireTrigger,processDueRuns};")(
+    () => db, value => value, () => "test", ...Array.from({length:3}, () => async (...v) => { sends.push(v); return sendResult; }), async () => { if (notifyFails) throw new Error("notify failed"); });
   return { ...api, queries, sends };
 }
 const has = (q,k,v) => q.filters.some(([key,value]) => key === k && value === v);
@@ -65,4 +65,25 @@ test("a foreign booking cannot be read or used", async () => {
   assert.ok(has(booking,"workspace_id","a"));
   assert.ok(has(booking,"contact_id","contact-a"));
   assert.equal(h.queries.find(q => q.op === "update").value.status,"failed");
+});
+
+for (const type of ["send_email","send_sms","send_whatsapp"]) {
+  test(type + " provider failure stops the run without advancing", async () => {
+    const h = setup({ automation_steps: good({ type, config: {} }) }, {ok:false,error:"no sender"});
+    await h.processDueRuns();
+    assert.equal(h.sends.length,1);
+    const write = h.queries.find(q => q.op === "update");
+    assert.equal(write.value.status,"failed");
+    assert.equal(write.value.step_position,undefined);
+  });
+}
+test("explicit opt-out skips without calling the step delivered", async () => {
+  const h = setup({}, {ok:false,error:"blocked"});
+  await h.processDueRuns();
+  assert.equal(h.queries.find(q => q.op === "update").value.step_position,1);
+});
+test("owner notification error does not stop remaining runs", async () => {
+  const h = setup({ automation_runs: good([run,{...run,id:"run-b"}]) }, {ok:false,error:"provider declined"}, true);
+  assert.equal(await h.processDueRuns(),2);
+  assert.equal(h.queries.filter(q => q.op === "update" && q.value.status === "failed").length,2);
 });

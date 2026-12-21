@@ -93,11 +93,22 @@ export async function processDueRuns(limit = 50) {
       await advance(run);
     } catch (e) {
       checked(await db.from("automation_runs").update({ status: "failed", last_error: String(e) }).eq("workspace_id", run.workspace_id).eq("id", run.id));
-      await notifyOwner(run.workspace_id, "Automation run failed", `Run ${run.id} failed: ${String(e)}`);
+      try {
+        await notifyOwner(run.workspace_id, "Automation run failed", `Run ${run.id} failed: ${String(e)}`);
+      } catch {
+        console.error("Owner notification failed for automation run", run.id);
+      }
     }
     processed++;
   }
   return processed;
+}
+
+// Explicitly blocked recipients are intentional skips, not delivered messages.
+function requireAccepted(result: { ok: boolean; error?: string }, channel: string) {
+  if (result?.ok === true) return;
+  if (["blocked", "Error: Contact opted out", "Error: No phone number"].includes(result?.error ?? "")) return;
+  throw new Error(`${channel} send failed; inspect the message record before retrying.`);
 }
 
 type Run = { id: string; workspace_id: string; automation_id: string; contact_id: string; step_position: number; started_at: string; context: Record<string, unknown> | null; wait_started_at: string | null };
@@ -190,10 +201,10 @@ async function advance(run: Run) {
 
   switch (step.type) {
     case "send_email":
-      await sendEmail(ws, contact, render(String(cfg.subject ?? ""), contact), render(String(cfg.body ?? ""), contact));
+      requireAccepted(await sendEmail(ws, contact, render(String(cfg.subject ?? ""), contact), render(String(cfg.body ?? ""), contact)), "Email");
       break;
     case "send_sms":
-      await sendSms(ws, contact, render(String(cfg.body ?? ""), contact));
+      requireAccepted(await sendSms(ws, contact, render(String(cfg.body ?? ""), contact)), "SMS");
       break;
     case "add_tag":
       checked(await db.from("contacts").update({ tags: Array.from(new Set([...(contact.tags ?? []), String(cfg.tag)])) }).eq("workspace_id", ws.id).eq("id", contact.id));
@@ -211,7 +222,7 @@ async function advance(run: Run) {
       checked(await db.from("tasks").insert({ workspace_id: ws.id, contact_id: contact.id, title: render(String(cfg.title ?? "Follow up"), contact) }));
       break;
     case "send_whatsapp":
-      await sendWhatsAppTemplate(ws, contact, String(cfg.template), ((cfg.vars as unknown as string[]) ?? []).map((v) => render(String(v), contact)), String(cfg.lang ?? "en_GB"));
+      requireAccepted(await sendWhatsAppTemplate(ws, contact, String(cfg.template), ((cfg.vars as unknown as string[]) ?? []).map((v) => render(String(v), contact)), String(cfg.lang ?? "en_GB")), "WhatsApp");
       break;
     case "notify":
       await notifyOwner(ws.id, render(String(cfg.subject ?? "Automation notification"), contact), render(String(cfg.body ?? ""), contact) + `\n\nContact: ${[contact.first_name, contact.last_name, contact.email, contact.phone].filter(Boolean).join(", ")}`);
