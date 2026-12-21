@@ -6,11 +6,13 @@ import { Alert, Badge, Card, CardTitle, EmptyState, Field, Page, PageHeader, Sec
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
+import {metaSession} from "@/lib/meta-session";
+import {publishingConfig} from "@/lib/meta-publish";
 
 const STATUS: Record<string, string> = { draft: "Draft", awaiting_approval: "Awaiting client", approved: "Approved", changes_requested: "Changes requested", published: "Published" };
 
-export default async function Calendar({ searchParams }: { searchParams: Promise<{ error?: string; view?: string; m?: string; status?: string; platform?: string; q?: string }> }) {
-  const { error, view, m, status, platform, q } = await searchParams;
+export default async function Calendar({ searchParams }: { searchParams: Promise<{ error?: string; view?: string; m?: string; status?: string; platform?: string; q?: string; publishing?:string }> }) {
+  const { error, view, m, status, platform, q, publishing } = await searchParams;
   const { ws } = await requireWorkspace();
   const db = await supabaseServer();
   const [{ data: allPosts }, { data: shares }] = await Promise.all([
@@ -30,6 +32,14 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
       for(const l of links??[]){const a=lookup.get(l.asset_id);if(a?.url)previews.set(l.post_id,[...(previews.get(l.post_id)??[]),a]);}
     }
   }
+  const pilot=publishingConfig()?await metaSession():null;
+  const {data:allSocialAccounts}=await db.from("social_accounts").select("id,platform,display_name,connection_status").eq("workspace_id",ws.id).in("platform",["facebook","instagram"]);
+  const publishingAccounts=pilot?(allSocialAccounts??[]).filter(a=>a.connection_status==="connected"):[];
+  const socialNames=new Map((allSocialAccounts??[]).map(a=>[a.id,a.display_name+" ("+a.platform+")"]));
+  const {data:destinations}=posts.length?await db.from("post_destinations").select("post_id,status,account_id").eq("workspace_id",ws.id).in("post_id",posts.map(p=>p.id)):{data:[]};
+  const byPost=new Map<string,{status:string;account_id:string}[]>();
+  for(const d of destinations??[])byPost.set(d.post_id,[...(byPost.get(d.post_id)??[]),d]);
+  const publishingNotices:Record<string,string>={queued:"Publication queued. Check each destination for the actual result.",queue_failed:"Unable to queue. Check approval, media format, scheduled time and selected accounts.",cancelled:"Queued destinations cancelled. Already-running or published requests cannot be cancelled here.",cancel_failed:"No queued destinations could be cancelled."};
   const app = process.env.NEXT_PUBLIC_APP_URL ?? "";
   const day = (d: string) => new Date(d).toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short" });
   const time = (d: string) => new Date(d).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
@@ -53,11 +63,12 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
   const monthView = view === "month";
   return (
     <Page>
-      <PageHeader actions={<Segmented label="View" items={[{ href: "/calendar", label: "List", active: !monthView }, { href: "/calendar?view=month", label: "Month", active: monthView }]} />} title="Social Planner" description="Plan content, manage client approvals and organise your social campaigns. Automatic publishing is not enabled yet." />
+      <PageHeader actions={<Segmented label="View" items={[{ href: "/calendar", label: "List", active: !monthView }, { href: "/calendar?view=month", label: "Month", active: monthView }]} />} title="Social Planner" description={pilot?"Plan, approve and dispatch supported Facebook and Instagram posts.":"Plan content, manage client approvals and organise your social campaigns. Automatic publishing is not enabled yet."} />
       <div className="flex flex-wrap gap-3"><Link href="/media" className="btn btn-secondary">Media library</Link><a href="#new-post" className="btn btn-primary">New post</a></div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{["draft","awaiting_approval","approved","published"].map(s=><Card key={s}><p className="text-xs text-muted">{STATUS[s]}</p><p className="text-2xl font-semibold">{(allPosts ?? []).filter(p=>p.status===s).length}</p></Card>)}</div>
       <form className="flex flex-wrap gap-2"><input type="hidden" name="view" value={view??""}/><input type="hidden" name="m" value={m??""}/><input className="input" name="q" defaultValue={q} placeholder="Search client or caption" aria-label="Search posts"/><select className="select" name="status" defaultValue={status??""} aria-label="Status"><option value="">All statuses</option>{Object.entries(STATUS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><select className="select" name="platform" defaultValue={platform??""} aria-label="Platform"><option value="">All platforms</option>{Array.from(new Set((allPosts??[]).map(p=>p.platform))).map(p=><option key={p}>{p}</option>)}</select><button className="btn btn-secondary">Filter</button></form>
       {error && <Alert tone="danger">{error}</Alert>}
+      {publishing&&publishingNotices[publishing]&&<Alert tone={publishing.endsWith("failed")?"danger":"info"}>{publishingNotices[publishing]}</Alert>}
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
         <Section title={monthView ? monthName : "Posts"}>
@@ -98,16 +109,18 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
                     <div key={p.id} className="card p-4 text-[13px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="flex flex-wrap items-center gap-2"><b className="font-semibold text-ink">{p.client}</b><Badge tone="outline">{humanise(p.platform)}</Badge><span className="tabular text-xs text-muted">{time(p.scheduled_at)}</span><Badge tone={statusTone(p.status)} dot>{STATUS[p.status]}</Badge></span>
-                        <span className="flex items-center gap-1">
+                        {!(byPost.get(p.id)?.length)&&<span className="flex items-center gap-1">
                           <form action={setPostStatus} className="flex gap-1"><input type="hidden" name="id" value={p.id} />
                             <select name="status" defaultValue={p.status} aria-label="Status" className="select input-sm !w-auto">{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="btn btn-secondary btn-sm">Set</button></form>
-                          <form action={deletePost}><input type="hidden" name="id" value={p.id} /><button className="btn btn-danger btn-sm">Delete</button></form></span></div>
+                          <form action={deletePost}><input type="hidden" name="id" value={p.id} /><button className="btn btn-danger btn-sm">Delete</button></form></span>}</div>
                       <div className="mt-2.5 flex gap-3">
                         {isImg(p.media_url) && /* eslint-disable-next-line @next/next/no-img-element */ <img src={p.media_url!} alt="" loading="lazy" className="h-20 w-20 shrink-0 rounded-lg border border-line object-cover" />}
                         <p className="min-w-0 whitespace-pre-wrap leading-relaxed text-ink-2">{p.caption}</p>
                       </div>
                       {(previews.get(p.id)??[]).length>0&&<div className="mt-3 flex flex-wrap gap-2">{(previews.get(p.id)??[]).map(a=><div key={a.id} className="max-w-48"><a href={a.url} target="_blank" rel="noreferrer" className="link">{a.mime.startsWith("image/")? /* eslint-disable-next-line @next/next/no-img-element */ <img src={a.url} alt={a.name} loading="lazy" className="h-24 w-24 rounded object-cover"/>:a.name}</a>{a.mime.startsWith("video/")&&<video src={a.url} controls preload="metadata" className="max-h-40 max-w-full"/>}</div>)}</div>}
               {p.client_comment && <p className="alert alert-warning mt-3 !py-2 !text-xs"><MessageSquareQuote aria-hidden /><span>Client: {p.client_comment}</span></p>}
+              {!!byPost.get(p.id)?.length&&<div className="mt-3 border-t border-line pt-2 flex flex-col gap-2">{byPost.get(p.id)!.map(d=><span key={d.account_id} className="flex items-center gap-2">{socialNames.get(d.account_id)??"Publication destination"} <Badge tone={statusTone(d.status)}>{humanise(d.status)}</Badge></span>)}{pilot&&byPost.get(p.id)!.some(d=>d.status==="queued")&&<form action="/api/social/meta/queue" method="post"><input type="hidden" name="post" value={p.id}/><button name="mode" value="cancel" className="btn btn-secondary btn-sm">Cancel queued publication</button></form>}</div>}
+              {pilot&&p.status==="approved"&&!byPost.get(p.id)?.length&&!!publishingAccounts?.length&&<details className="mt-3 border-t border-line pt-2"><summary className="cursor-pointer font-semibold">Choose publishing destinations</summary><form action="/api/social/meta/queue" method="post" className="flex flex-col gap-2 mt-2"><input type="hidden" name="post" value={p.id}/>{publishingAccounts.map(a=><label key={a.id} className="check-row"><input type="checkbox" name="account" value={a.id}/><span>{a.display_name} ({a.platform})</span></label>)}<p className="text-xs text-muted">Pilot: Facebook text or one JPEG/PNG; Instagram one JPEG. Approved content will be sent to the selected accounts.</p><div className="flex flex-wrap gap-2"><button name="mode" value="scheduled" className="btn btn-secondary">Queue for scheduled time</button><button name="mode" value="now" className="btn btn-primary">Publish now</button></div></form></details>}
                     </div>
                   ))}
                 </div>

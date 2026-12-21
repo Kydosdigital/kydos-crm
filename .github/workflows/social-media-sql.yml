@@ -5,6 +5,7 @@ on:
       - 'supabase/migrations/**'
       - 'tests/sql/social_media_*.sql'
       - 'tests/sql/meta_connection_regression.sql'
+      - 'tests/sql/meta_publish_regression.sql'
       - '.github/workflows/social-media-sql.yml'
 permissions:
   contents: read
@@ -34,4 +35,5 @@ jobs:
             supabase/migrations/20261221140000_atomic_post_media.sql \
             tests/sql/social_media_regression.sql \
             tests/sql/meta_connection_regression.sql \
+            tests/sql/meta_publish_regression.sql \
             | docker exec -i ${{ job.services.postgres.id }} psql -U postgres -d media_ci -v ON_ERROR_STOP=1
