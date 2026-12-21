@@ -21,7 +21,10 @@ create table public.media_assets (
 );
 alter table public.media_folders enable row level security;
 alter table public.media_assets enable row level security;
-grant select,insert,update,delete on public.media_folders,public.media_assets to authenticated;
+grant select,insert,update,delete on public.media_folders to authenticated;
+revoke all on public.media_assets from public, anon, authenticated;
+grant select,insert on public.media_assets to authenticated;
+grant update(name,folder_id) on public.media_assets to authenticated;
 create policy media_folders_read on public.media_folders for select to authenticated using (public.is_member(workspace_id));
 create policy media_folders_write on public.media_folders for all to authenticated using (public.is_staff(workspace_id)) with check (public.is_staff(workspace_id));
 create policy media_assets_read on public.media_assets for select to authenticated using (public.is_member(workspace_id));
@@ -34,7 +37,7 @@ create policy crm_media_read on storage.objects for select to authenticated usin
 create policy crm_media_upload on storage.objects for insert to authenticated with check (
  bucket_id='crm-media' and exists(select 1 from public.media_assets a where a.object_path=name and public.is_staff(a.workspace_id))
 );
-create policy crm_media_delete on storage.objects for delete to authenticated using (
- bucket_id='crm-media' and exists(select 1 from public.media_assets a where a.object_path=name and public.is_staff(a.workspace_id))
-);
+-- Restrictive policies also protect against unrelated permissive storage policies.
+create policy crm_media_no_direct_delete on storage.objects as restrictive for delete to authenticated, anon using (bucket_id <> 'crm-media');
+create policy crm_media_no_direct_update on storage.objects as restrictive for update to authenticated, anon using (bucket_id <> 'crm-media') with check (bucket_id <> 'crm-media');
 create index media_assets_workspace_folder_idx on public.media_assets(workspace_id,folder_id,created_at desc);
