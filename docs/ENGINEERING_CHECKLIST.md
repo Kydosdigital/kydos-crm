@@ -125,7 +125,7 @@ Read-only review of the 26 open PRs at the time of the audit. None were modified
 | Two onboarding implementations | #13 (client-onboarding) and #18 (onboarding, stacked on the KD-151 branch) | Decide on one route and model |
 | Reports page | #7 and #10 both change `app/(app)/reports/page.tsx` | Merge in sequence |
 | `lib/automation.ts` | #16, #24, #26 and #33 | Merge #33 (atomic claims) first, then rebase the others |
-| `app/actions.ts` | #16, #36, #51 and #52 | Small, separate hunks; expect trivial rebases |
+| `app/actions.ts` | #16, #36, #51 and #52 | #52 wraps about 50 write statements, so whichever of these lands later needs a rebase. The conflicts are mechanical |
 | `components/shell/nav.ts` | #11, #13 and #37 | Trivial conflicts |
 | `.github/workflows/ci.yml` | #13 and this PR | #13 adds a test step; keep both |
 | Migration numbering | #23 uses 0028 to 0034, #35 uses 0035 to 0037, #33 uses 0038 | No clashes today. Main has 0001 to 0027 and one timestamped migration |
