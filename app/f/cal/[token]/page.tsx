@@ -20,7 +20,7 @@ export default async function Share({ params }: { params: Promise<{ token: strin
     const {data: links} = await db.from("post_media").select("post_id,asset_id,position").eq("workspace_id",sh.workspace_id).in("post_id",posts.map(p=>p.id)).order("position");
     const ids = Array.from(new Set((links??[]).map(l=>l.asset_id)));
     if(ids.length){
-      const {data: assets}=await db.from("media_assets").select("id,name,mime_type,object_path").eq("workspace_id",sh.workspace_id).in("id",ids);
+      const {data: assets}=await db.from("ready_media_assets").select("id,name,mime_type,object_path").eq("workspace_id",sh.workspace_id).in("id",ids);
       const signed=await Promise.all((assets??[]).map(async a=>({id:a.id,name:a.name,mime:a.mime_type,url:(await db.storage.from("crm-media").createSignedUrl(a.object_path,300)).data?.signedUrl??""})));
       const lookup=new Map(signed.map(a=>[a.id,a]));
       for(const l of links??[]){const a=lookup.get(l.asset_id);if(a?.url)previews.set(l.post_id,[...(previews.get(l.post_id)??[]),a]);}

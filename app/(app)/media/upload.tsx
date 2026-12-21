@@ -15,7 +15,10 @@ export default function MediaUpload({workspace,folders}:{workspace:string;folder
  const {error:meta}=await client.from("media_assets").insert({id,workspace_id:workspace,folder_id:folder||null,name:file.name,object_path:path,mime_type:file.type,size_bytes:file.size});
  if(meta){errors.push(file.name+": "+meta.message);continue;}
  const {error}=await client.storage.from("crm-media").upload(path,file,{contentType:file.type,upsert:false});
- if(error){errors.push(file.name+": "+error.message+" (upload record retained for safe reconciliation)");}else count++;
+ // Confirm availability against the database view, even when the upload
+ // response is ambiguous (the object might have been committed).
+ const {data:ready,error:verification}=await client.from("ready_media_assets").select("id").eq("workspace_id",workspace).eq("id",id).maybeSingle();
+ if(ready&&!verification){count++;}else{errors.push(file.name+": "+(error?.message??verification?.message??"Upload could not be verified")+" (not available in the library; record retained for reconciliation)");}
  }}catch(e){errors.push(String(e));}finally{lock.current=false;setBusy(false);setMessage(count+" uploaded. "+errors.join("; "));router.refresh();if(input.current)input.current.value="";}
  }
  async function createFolder(){if(lock.current||!name.trim())return;lock.current=true;setBusy(true);try{const {error}=await db().from("media_folders").insert({workspace_id:workspace,name:name.trim()});setMessage(error?error.message:"Folder created");if(!error){setName("");router.refresh();}}catch(e){setMessage(String(e));}finally{lock.current=false;setBusy(false);}}

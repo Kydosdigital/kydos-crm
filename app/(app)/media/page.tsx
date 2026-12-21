@@ -14,7 +14,7 @@ export default async function MediaPage({searchParams}: {searchParams: Promise<{
  const pageSize=48;
  const href=(n:number)=>"/media?"+new URLSearchParams({folder:folder??"",q:q??"",page:String(n)}).toString();
  const folders=await db.from("media_folders").select("id,name").eq("workspace_id",ws.id).order("name");
- let query=db.from("media_assets").select("id,name,mime_type,size_bytes,object_path,folder_id").eq("workspace_id",ws.id).order("created_at",{ascending:false}).range(index*pageSize,index*pageSize+pageSize);
+ let query=db.from("ready_media_assets").select("id,name,mime_type,size_bytes,object_path,folder_id").eq("workspace_id",ws.id).order("created_at",{ascending:false}).range(index*pageSize,index*pageSize+pageSize);
  if(folder) query=query.eq("folder_id",folder);
  if(q?.trim()) query=query.ilike("name","%"+q.trim().replace(/[\\%_]/g, ch => "\\"+ch)+"%");
  const assets=await query;
