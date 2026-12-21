@@ -76,25 +76,40 @@ export async function fireTrigger(workspaceId: string, contactId: string, ev: Tr
   }
 }
 
-/** Processes every due run. Called by the cron route (every minute on Vercel Pro, or every 5 min via any scheduler). */
+/** Exclusively claim a due step before touching any external provider.
+ * Stale claims are quarantined, never automatically replayed.
+ * Requires migration 0038; there is deliberately no unclaimed fallback.
+ */
 export async function processDueRuns(limit = 50) {
   const db = supabaseAdmin();
-  const { data: runs } = checked(await db
-    .from("automation_runs")
-    .select("*")
-    .eq("status", "active")
-    .lte("next_run_at", new Date().toISOString())
-    .order("next_run_at")
-    .limit(limit));
-
+  const { data: expired } = checked(await db.rpc("expire_stale_automation_claims"));
+  for (const stale of expired ?? []) {
+    try {
+      await notifyOwner(stale.workspace_id, "Automation claim expired", "Run " + stale.run_id + " requires manual verification before retrying.");
+    } catch {
+      console.error("Automation expiry notification failed", stale.run_id);
+    }
+  }
+  const seen: string[] = [];
   let processed = 0;
-  for (const run of runs ?? []) {
+  for (let i = 0; i < Math.min(50, Math.max(0, Math.floor(limit))); i++) {
+    const { data: claimed } = checked(await db.rpc("claim_due_automation_runs", { p_limit: 1, p_exclude_ids: seen }));
+    const run = (claimed ?? [])[0] as Run | undefined;
+    if (!run) break;
+    if (!run.claim_token || seen.includes(run.id)) throw new Error("Invalid automation claim returned.");
+    seen.push(run.id);
     try {
       await advance(run);
-    } catch (e) {
-      checked(await db.from("automation_runs").update({ status: "failed", last_error: String(e) }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+    } catch (error) {
+      // Failure must be fenced too. A stale worker cannot overwrite quarantine.
       try {
-        await notifyOwner(run.workspace_id, "Automation run failed", `Run ${run.id} failed: ${String(e)}`);
+        await releaseClaim(run, { status: "failed", last_error: String(error).slice(0, 2000) });
+      } catch {
+        console.error("Automation claim lost or transition failed; manual reconciliation required", run.id);
+        continue;
+      }
+      try {
+        await notifyOwner(run.workspace_id, "Automation run failed", "Run " + run.id + " failed; review before retry.");
       } catch {
         console.error("Owner notification failed for automation run", run.id);
       }
@@ -104,6 +119,23 @@ export async function processDueRuns(limit = 50) {
   return processed;
 }
 
+async function releaseClaim(run: Run, patch: Record<string, unknown>) {
+  const { data } = checked(await supabaseAdmin().from("automation_runs")
+    .update({ ...patch, claim_token: null, claim_started_at: null, claim_expires_at: null })
+    .eq("id", run.id).eq("workspace_id", run.workspace_id).eq("status", "active")
+    .eq("claim_token", run.claim_token).gt("claim_expires_at", new Date().toISOString()).select("id").maybeSingle());
+  if (!data) throw new Error("Automation claim no longer owned.");
+}
+
+async function assertClaim(run: Run) {
+  const { data } = checked(await supabaseAdmin().from("automation_runs").select("id")
+    .eq("id", run.id).eq("workspace_id", run.workspace_id).eq("contact_id", run.contact_id)
+    .eq("automation_id", run.automation_id).eq("step_position", run.step_position)
+    .eq("status", "active").eq("claim_token", run.claim_token)
+    .gt("claim_expires_at", new Date().toISOString()).maybeSingle());
+  if (!data) throw new Error("Automation claim no longer owned.");
+}
+
 // Explicitly blocked recipients are intentional skips, not delivered messages.
 function requireAccepted(result: { ok: boolean; error?: string }, channel: string) {
   if (result?.ok === true) return;
@@ -111,7 +143,7 @@ function requireAccepted(result: { ok: boolean; error?: string }, channel: strin
   throw new Error(`${channel} send failed; inspect the message record before retrying.`);
 }
 
-type Run = { id: string; workspace_id: string; automation_id: string; contact_id: string; step_position: number; started_at: string; context: Record<string, unknown> | null; wait_started_at: string | null };
+type Run = { id: string; workspace_id: string; automation_id: string; contact_id: string; step_position: number; started_at: string; context: Record<string, unknown> | null; wait_started_at: string | null; claim_token: string };
 
 const SSRF = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1)/i;
 
@@ -169,18 +201,19 @@ async function advance(run: Run) {
   const { data: automation } = checked(automationResult);
   if (!automation || !contact || !ws) throw new Error("Automation run has missing or mismatched workspace parents.");
   if (!automation.active) {
-    checked(await db.from("automation_runs").update({ status: "stopped" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+    await releaseClaim(run, {}); // Pause preserves the current step for later resumption.
     return;
   }
 
   if (!step) {
-    checked(await db.from("automation_runs").update({ status: "done" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+    await releaseClaim(run, { status: "done" });
     return;
   }
 
   const cfg = (step.config ?? {}) as Record<string, string | number>;
   let nextAt = new Date();
   let stop = false;
+  let clearWaitStart = false;
   let jump = 1; // how many step positions to move on (skip_if etc. add more)
 
   // Booking context (appointment reminders and follow-ups)
@@ -199,6 +232,8 @@ async function advance(run: Run) {
   };
   const render = (t: string, c: typeof contact) => baseRender(t, c, extra);
 
+  // Confirm the lease and unchanged parents immediately before the step.
+  await assertClaim(run);
   switch (step.type) {
     case "send_email":
       requireAccepted(await sendEmail(ws, contact, render(String(cfg.subject ?? ""), contact), render(String(cfg.body ?? ""), contact)), "Email");
@@ -257,19 +292,19 @@ async function advance(run: Run) {
     }
     case "end":
       stop = true;
-      checked(await db.from("automation_runs").update({ status: "done" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+      await releaseClaim(run, { status: "done" });
       return;
     case "wait_until": {
       if (await evalCond(String(cfg.cond ?? ""), run, contact)) {
-        checked(await db.from("automation_runs").update({ wait_started_at: null }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+        clearWaitStart = true;
         break; // goal reached, move on
       }
       const started = run.wait_started_at ? new Date(run.wait_started_at) : new Date();
       if (Date.now() - started.getTime() >= Number(cfg.hours ?? 24) * 3600_000) {
-        checked(await db.from("automation_runs").update({ wait_started_at: null }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+        clearWaitStart = true;
         break; // timed out, move on (a following skip_unless can branch on the goal)
       }
-      checked(await db.from("automation_runs").update({ wait_started_at: started.toISOString(), next_run_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+      await releaseClaim(run, { wait_started_at: started.toISOString(), next_run_at: new Date(Date.now() + 5 * 60_000).toISOString() });
       return;
     }
     case "wait_before":
@@ -296,7 +331,9 @@ async function advance(run: Run) {
         const u = users?.users.find((x) => x.email?.toLowerCase() === String(cfg.who).toLowerCase());
         if (u && (mem ?? []).some((m) => m.user_id === u.id)) owner = u.id;
       }
-      if (owner) checked(await db.from("contacts").update({ owner_id: owner }).eq("workspace_id", ws.id).eq("id", contact.id));
+      if (!owner) throw new Error("No matching workspace member for owner assignment.");
+      const { data: updated } = checked(await db.from("contacts").update({ owner_id: owner }).eq("workspace_id", ws.id).eq("id", contact.id).select("id").maybeSingle());
+      if (!updated) throw new Error("Owner assignment contact no longer exists.");
       break;
     }
     case "set_field": {
@@ -333,11 +370,8 @@ async function advance(run: Run) {
   }
 
   if (stop) {
-    checked(await db.from("automation_runs").update({ status: "stopped" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+    await releaseClaim(run, { status: "stopped" });
     return;
   }
-  checked(await db
-    .from("automation_runs")
-    .update({ step_position: run.step_position + jump, next_run_at: nextAt.toISOString() })
-    .eq("workspace_id", run.workspace_id).eq("id", run.id));
+  await releaseClaim(run, { step_position: run.step_position + jump, next_run_at: nextAt.toISOString(), ...(clearWaitStart ? { wait_started_at: null } : {}) });
 }

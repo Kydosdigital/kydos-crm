@@ -5,22 +5,32 @@ import { stripTypeScriptTypes } from "node:module";
 
 const source = readFileSync(new URL("../lib/automation.ts", import.meta.url), "utf8");
 const code = stripTypeScriptTypes(source).replace(/^import .*;$/gm, "").replace(/^export /gm, "");
-const run = { id: "run-a", workspace_id: "a", contact_id: "contact-a", automation_id: "auto-a", step_position: 0, started_at: "2026-01-01", context: null };
+const run = { id: "run-a", workspace_id: "a", contact_id: "contact-a", automation_id: "auto-a", step_position: 0, started_at: "2026-01-01", context: null, claim_token: "token-a" };
 const good = data => ({ data, error: null });
 function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
   const queries = [], sends = [];
-  const db = { from(table) {
+  const claimedRuns = (overrides.automation_runs?.data ?? [run]);
+  const rpcCalls = [];
+  const db = { async rpc(name, params) {
+    rpcCalls.push({name, params: params ? structuredClone(params) : undefined});
+    if (name === "expire_stale_automation_claims") return overrides.expire ?? good([]);
+    if (name === "claim_due_automation_runs") {
+      if (overrides.claimError) return {data:null,error:{message:"RPC unavailable"}};
+      return good(claimedRuns.filter(r => !params.p_exclude_ids.includes(r.id)).slice(0,1));
+    }
+    throw Error("unknown RPC");
+  }, from(table) {
     const q = { table, filters: [], op: "read" }; queries.push(q);
-    const chain = { select() { return chain; }, eq(k,v) { q.filters.push([k,v]); return chain; }, gte() { return chain; }, lte() { return chain; }, order() { return chain; }, limit() { return chain; }, maybeSingle() { return chain; }, single() { return chain; }, insert(v) { q.op = "insert"; q.value = v; return chain; }, update(v) { q.op = "update"; q.value = v; return chain; }, then(resolve,reject) {
+    const chain = { select() { return chain; }, eq(k,v) { q.filters.push([k,v]); return chain; }, gte() { return chain; }, gt(k,v) { q.filters.push([k,v]); return chain; }, lte() { return chain; }, order() { return chain; }, limit() { return chain; }, maybeSingle() { return chain; }, single() { return chain; }, insert(v) { q.op = "insert"; q.value = v; return chain; }, update(v) { q.op = "update"; q.value = v; return chain; }, then(resolve,reject) {
       const defaults = { contacts: good({ id: run.contact_id }), workspaces: good({ id: "a", name: "A" }), automations: good({ id: run.automation_id, active: true }), automation_steps: good({ type: "send_email", config: {} }), automation_runs: good([run]), bookings: good(null), messages: { count: 0, error: null } };
-      const result = q.op !== "read" ? good(null) : (overrides[table] ?? defaults[table]);
+      const result = q.op === "update" ? (overrides.releaseLost ? good(null) : good({id:"run-a"})) : q.op === "insert" ? good(null) : table === "automation_runs" ? (overrides.claimLost ? good(null) : good({id:"run-a"})) : (overrides[table] ?? defaults[table]);
       return Promise.resolve(result).then(resolve,reject);
     }};
     return chain;
   }};
   const api = new Function("supabaseAdmin","baseRender","unsubToken","sendEmail","sendSms","sendWhatsAppTemplate","notifyOwner", code + "\nreturn {fireTrigger,processDueRuns};")(
     () => db, value => value, () => "test", ...Array.from({length:3}, () => async (...v) => { sends.push(v); return sendResult; }), async () => { if (notifyFails) throw new Error("notify failed"); });
-  return { ...api, queries, sends };
+  return { ...api, queries, sends, rpcCalls };
 }
 const has = (q,k,v) => q.filters.some(([key,value]) => key === k && value === v);
 
@@ -38,11 +48,12 @@ test("runner rejects mismatched automation parent before sending", async () => {
   assert.equal(write.value.status, "failed");
   assert.ok(has(write,"workspace_id","a"));
 });
-test("inactive automation stops without sending", async () => {
+test("paused automation releases lease without advancing", async () => {
   const h = setup({ automations: good({ id: "auto-a", active: false }) });
   await h.processDueRuns();
   assert.equal(h.sends.length, 0);
-  assert.equal(h.queries.find(q => q.op === "update").value.status, "stopped");
+  assert.equal(h.queries.find(q => q.op === "update").value.status, undefined);
+  assert.equal(h.queries.find(q => q.op === "update").value.claim_token, null);
 });
 test("step and automation must be scoped for a valid run", async () => {
   const h = setup();
@@ -86,4 +97,41 @@ test("owner notification error does not stop remaining runs", async () => {
   const h = setup({ automation_runs: good([run,{...run,id:"run-b"}]) }, {ok:false,error:"provider declined"}, true);
   assert.equal(await h.processDueRuns(),2);
   assert.equal(h.queries.filter(q => q.op === "update" && q.value.status === "failed").length,2);
+});
+
+test("unavailable atomic RPC never falls back to unclaimed execution", async () => {
+  const h = setup({claimError:true});
+  await assert.rejects(h.processDueRuns(),/database operation failed/);
+  assert.equal(h.sends.length,0);
+  assert.equal(h.queries.length,0);
+});
+test("fenced release uses workspace, status, token and expiry", async () => {
+  const h = setup();
+  await h.processDueRuns();
+  const update = h.queries.find(q => q.op === "update");
+  assert.ok(has(update,"workspace_id","a"));
+  assert.ok(has(update,"claim_token","token-a"));
+  assert.ok(has(update,"status","active"));
+  assert.ok(update.filters.some(([k]) => k === "claim_expires_at"));
+  assert.equal(update.value.claim_token,null);
+  assert.deepEqual(h.rpcCalls.filter(q=>q.name==="claim_due_automation_runs").map(q=>q.params.p_exclude_ids),[[],["run-a"]]);
+});
+test("lost claim before provider call never sends", async () => {
+  const h = setup({claimLost:true,releaseLost:true});
+  await h.processDueRuns();
+  assert.equal(h.sends.length,0);
+});
+test("unknown release after accepted provider call is not replayed", async () => {
+  const h = setup({releaseLost:true});
+  await h.processDueRuns();
+  assert.equal(h.sends.length,1);
+  assert.equal(h.queries.filter(q=>q.op==="update").length,2);
+});
+test("wait-until success advances and clears wait in one fenced update", async () => {
+  const h = setup({automation_steps:good({type:"wait_until",config:{cond:"!replied"}})});
+  await h.processDueRuns();
+  const updates=h.queries.filter(q=>q.op==="update");
+  assert.equal(updates.length,1);
+  assert.equal(updates[0].value.wait_started_at,null);
+  assert.equal(updates[0].value.step_position,1);
 });

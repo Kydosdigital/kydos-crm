@@ -1,0 +1,22 @@
+-- Deliberately minimal, disposable PostgreSQL fixture for migrations 0028..0039.
+-- Mirrors the columns used by the migrations, not the entire production schema.
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create table public.workspaces(id uuid primary key);
+create table public.contacts(id uuid primary key default gen_random_uuid(), workspace_id uuid not null references workspaces(id), email text, email_opt_out boolean not null default false, tags text[] not null default '{}', created_at timestamptz not null default now());
+create table public.automations(id uuid primary key, workspace_id uuid not null references workspaces(id), active boolean not null default true);
+create table public.automation_runs(id uuid primary key, workspace_id uuid not null references workspaces(id), automation_id uuid not null references automations(id), contact_id uuid not null references contacts(id), status text not null default 'active' check(status in ('active','done','stopped','failed')), next_run_at timestamptz not null default now(), step_position int not null default 0, started_at timestamptz not null default now(), last_error text);
+create table public.retainers(id uuid primary key, status text not null default 'active', last_paid_at timestamptz, paid_count int not null default 0);
+alter table public.automation_runs enable row level security;
+grant select, insert, update, delete on public.automation_runs to authenticated, anon, service_role;
+-- Supabase-style default grants to verify explicit revocation of browser roles.
+alter default privileges in schema public grant select,insert,update,delete on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+insert into workspaces values ('10000000-0000-0000-0000-000000000001'),('10000000-0000-0000-0000-000000000002');
+insert into contacts(id,workspace_id) values ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001'),('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002');
+insert into automations values ('30000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',true),('30000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',false);
+insert into automation_runs(id,workspace_id,automation_id,contact_id,next_run_at) values
+ ('40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',now()-interval '1 minute'),
+ ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001',now()-interval '1 minute'),
+ ('40000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002',now()-interval '1 minute');

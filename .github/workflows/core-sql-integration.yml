@@ -1,0 +1,58 @@
+name: Core migration chain and concurrency
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core-postgresql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: disposable-test-only
+          POSTGRES_DB: core_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d core_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:disposable-test-only@127.0.0.1:5432/core_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay exact migrations on disposable fixture
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/core_migrations_fixture.sql
+          for version in $(seq -w 28 39); do
+            files=(supabase/migrations/00"${version}"_*.sql)
+            test "${#files[@]}" -eq 1
+            test -f "${files[0]}"
+            psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "${files[0]}"
+          done
+      - name: Competing workers must not claim the same due step
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGAPPNAME=core-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
+            -c "begin; set local role service_role; select count(*) from claim_due_automation_runs(1); select pg_sleep(6); commit;" > /tmp/claim-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='core-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(PGAPPNAME=core-worker-two psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select count(*) from claim_due_automation_runs(1);")
+          test "$second" = 0
+          wait "$first"
+          grep -qx 1 /tmp/claim-one.txt
+          echo CORE_CONCURRENT_CLAIM_PASS
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/core_migrations_assert.sql
