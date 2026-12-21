@@ -27,7 +27,7 @@ After this PR: 76 unit tests pass and 70 Playwright tests pass (35 on desktop, 3
 
 | Item | Implemented | Automated | Runtime verified | Notes |
 | --- | --- | --- | --- | --- |
-| Lint, types, unit tests, build in CI | Yes | Yes | Yes | Existing. Kept, with the literal `node --test tests/*.test.mjs` step that a regression test checks for |
+| Lint, types, unit tests, build in CI | Yes | Yes | Yes | Existing. Kept, with the literal `node --test tests/*.test.mjs` step that a regression test checks for. The job must keep reporting as `check`, because the main ruleset requires that name; `tests/ci-required-checks.test.mjs` guards it |
 | Browser end-to-end in CI | **Added** | Yes | 70 pass | New `e2e` job reuses the `check` build artefact |
 | Signed-in journey against previews | **Added** | Skips without secrets | **Not run** | Needs a staging Auth user and three repository secrets ([TESTING.md](TESTING.md)) |
 | Accessibility checks (axe, WCAG 2.1 AA) | **Added** | Yes, on `/login` and `/signup` | Yes | Serious or critical violations fail the build |
