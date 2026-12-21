@@ -19,6 +19,11 @@ function nextWeekdayAt(hour: number) {
   return new Date(Date.now() + 24 * 3600_000);
 }
 
+function checked<T extends { error: { message?: string } | null }>(result: T): T {
+  if (result.error) throw new Error("Automation database operation failed.");
+  return result;
+}
+
 export type TriggerEvent =
   | { type: "contact_created" }
   | { type: "tag_added"; tag: string }
@@ -39,52 +44,55 @@ export type TriggerEvent =
 /** Call whenever something happens. Enrols the contact in every matching active automation. */
 export async function fireTrigger(workspaceId: string, contactId: string, ev: TriggerEvent, context: Record<string, unknown> = {}) {
   const db = supabaseAdmin();
-  const { data: autos } = await db
+  const { data: owned } = checked(await db.from("contacts").select("id").eq("workspace_id", workspaceId).eq("id", contactId).maybeSingle());
+  if (!owned) throw new Error("Automation contact is outside the workspace or missing.");
+  const { data: autos } = checked(await db
     .from("automations")
     .select("id, trigger_config")
     .eq("workspace_id", workspaceId)
     .eq("trigger_type", ev.type)
-    .eq("active", true);
+    .eq("active", true));
   for (const a of autos ?? []) {
     const cfg = (a.trigger_config ?? {}) as Record<string, string>;
     if (ev.type === "tag_added" && cfg.tag && cfg.tag !== ev.tag) continue;
     if (ev.type === "stage_changed" && cfg.stage_id && cfg.stage_id !== ev.stage_id) continue;
     if (ev.type === "form_submitted" && cfg.form && cfg.form !== ev.form) continue;
     // Don't enrol twice in the same automation while a run is still active
-    const { data: existing } = await db
+    const { data: existing } = checked(await db
       .from("automation_runs")
       .select("id")
+      .eq("workspace_id", workspaceId)
       .eq("automation_id", a.id)
       .eq("contact_id", contactId)
       .eq("status", "active")
-      .maybeSingle();
+      .maybeSingle());
     if (existing && !context.booking_id) continue;
     // Noisy triggers: enrol a contact at most once a day per automation
     if (["email_opened", "email_clicked", "reply_received"].includes(ev.type)) {
-      const { data: recent } = await db.from("automation_runs").select("id").eq("automation_id", a.id).eq("contact_id", contactId).gte("started_at", new Date(Date.now() - 864e5).toISOString()).limit(1);
+      const { data: recent } = checked(await db.from("automation_runs").select("id").eq("workspace_id", workspaceId).eq("automation_id", a.id).eq("contact_id", contactId).gte("started_at", new Date(Date.now() - 864e5).toISOString()).limit(1));
       if (recent?.length) continue;
     }
-    await db.from("automation_runs").insert({ workspace_id: workspaceId, automation_id: a.id, contact_id: contactId, context });
+    checked(await db.from("automation_runs").insert({ workspace_id: workspaceId, automation_id: a.id, contact_id: contactId, context }));
   }
 }
 
 /** Processes every due run. Called by the cron route (every minute on Vercel Pro, or every 5 min via any scheduler). */
 export async function processDueRuns(limit = 50) {
   const db = supabaseAdmin();
-  const { data: runs } = await db
+  const { data: runs } = checked(await db
     .from("automation_runs")
     .select("*")
     .eq("status", "active")
     .lte("next_run_at", new Date().toISOString())
     .order("next_run_at")
-    .limit(limit);
+    .limit(limit));
 
   let processed = 0;
   for (const run of runs ?? []) {
     try {
       await advance(run);
     } catch (e) {
-      await db.from("automation_runs").update({ status: "failed", last_error: String(e) }).eq("id", run.id);
+      checked(await db.from("automation_runs").update({ status: "failed", last_error: String(e) }).eq("workspace_id", run.workspace_id).eq("id", run.id));
       await notifyOwner(run.workspace_id, "Automation run failed", `Run ${run.id} failed: ${String(e)}`);
     }
     processed++;
@@ -105,45 +113,57 @@ async function evalCond(raw: string, run: Run, contact: any): Promise<boolean> {
   const rest = restParts.join(":").trim();
   const since = run.started_at;
   if (kind === "replied") {
-    const { count } = await db.from("messages").select("id", { count: "exact", head: true }).eq("contact_id", contact.id).eq("direction", "in").gte("created_at", since);
+    const { count } = checked(await db.from("messages").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("direction", "in").gte("created_at", since));
     r = (count ?? 0) > 0;
   } else if (kind === "opened" || kind === "clicked") {
-    const { count } = await db.from("message_events").select("id", { count: "exact", head: true }).eq("contact_id", contact.id).eq("type", kind === "opened" ? "opened" : "clicked").eq("machine", false).gte("created_at", since);
+    const { count } = checked(await db.from("message_events").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("type", kind === "opened" ? "opened" : "clicked").eq("machine", false).gte("created_at", since));
     r = (count ?? 0) > 0;
   } else if (kind === "failed") {
-    const { count } = await db.from("messages").select("id", { count: "exact", head: true }).eq("contact_id", contact.id).eq("direction", "out").eq("status", "failed").gte("created_at", since);
+    const { count } = checked(await db.from("messages").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("direction", "out").eq("status", "failed").gte("created_at", since));
     r = (count ?? 0) > 0;
   } else if (kind === "tag") r = (contact.tags ?? []).includes(rest);
   else if (kind === "optedout") r = !!contact.email_opt_out;
   else if (kind === "stage") {
-    const { data } = await db.from("opportunities").select("stages(name)").eq("contact_id", contact.id).eq("status", "open");
+    const { data } = checked(await db.from("opportunities").select("stages(name)").eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("status", "open"));
     r = (data ?? []).some((o: any) => String(o.stages?.name ?? "").toLowerCase() === rest.toLowerCase());
   } else if (kind === "field") {
     const [k, v] = rest.split("=");
     r = String(contact.custom?.[k?.trim()] ?? "").toLowerCase() === (v ?? "").trim().toLowerCase();
   } else if (kind === "booked") {
-    const { count } = await db.from("bookings").select("id", { count: "exact", head: true }).eq("contact_id", contact.id).eq("status", "booked").gte("start_time", new Date().toISOString());
+    const { count } = checked(await db.from("bookings").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("status", "booked").gte("start_time", new Date().toISOString()));
     r = (count ?? 0) > 0;
   } else if (kind === "booking_active" || kind === "no_show" || kind === "attended") {
     const id = run.context?.booking_id as string | undefined;
     if (id) {
-      const { data } = await db.from("bookings").select("status").eq("id", id).maybeSingle();
+      const { data } = checked(await db.from("bookings").select("status").eq("workspace_id", run.workspace_id).eq("contact_id", run.contact_id).eq("id", id).maybeSingle());
+      if (!data) throw new Error("Automation booking context is invalid.");
       r = kind === "booking_active" ? data?.status === "booked" : data?.status === kind;
-    }
+    } else throw new Error("Automation booking context is required.");
   }
+  else throw new Error("Unknown automation condition.");
   return neg ? !r : r;
 }
 
 async function advance(run: Run) {
   const db = supabaseAdmin();
-  const [{ data: step }, { data: contact }, { data: ws }] = await Promise.all([
-    db.from("automation_steps").select("*").eq("automation_id", run.automation_id).eq("position", run.step_position).maybeSingle(),
-    db.from("contacts").select("*").eq("id", run.contact_id).single(),
+  const [stepResult, contactResult, workspaceResult, automationResult] = await Promise.all([
+    db.from("automation_steps").select("*").eq("workspace_id", run.workspace_id).eq("automation_id", run.automation_id).eq("position", run.step_position).maybeSingle(),
+    db.from("contacts").select("*").eq("workspace_id", run.workspace_id).eq("id", run.contact_id).single(),
     db.from("workspaces").select("*").eq("id", run.workspace_id).single(),
+    db.from("automations").select("id,active").eq("workspace_id", run.workspace_id).eq("id", run.automation_id).maybeSingle(),
   ]);
+  const { data: step } = checked(stepResult);
+  const { data: contact } = checked(contactResult);
+  const { data: ws } = checked(workspaceResult);
+  const { data: automation } = checked(automationResult);
+  if (!automation || !contact || !ws) throw new Error("Automation run has missing or mismatched workspace parents.");
+  if (!automation.active) {
+    checked(await db.from("automation_runs").update({ status: "stopped" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
+    return;
+  }
 
-  if (!step || !contact || !ws) {
-    await db.from("automation_runs").update({ status: "done" }).eq("id", run.id);
+  if (!step) {
+    checked(await db.from("automation_runs").update({ status: "done" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
     return;
   }
 
@@ -154,7 +174,8 @@ async function advance(run: Run) {
 
   // Booking context (appointment reminders and follow-ups)
   const bookingId = run.context?.booking_id as string | undefined;
-  const { data: booking } = bookingId ? await db.from("bookings").select("*").eq("id", bookingId).maybeSingle() : { data: null };
+  const { data: booking } = bookingId ? checked(await db.from("bookings").select("*").eq("workspace_id", run.workspace_id).eq("contact_id", run.contact_id).eq("id", bookingId).maybeSingle()) : { data: null };
+  if (bookingId && !booking) throw new Error("Automation booking is missing or belongs to another contact.");
   const when = booking ? new Date(booking.start_time) : null;
   const fmt = (o: Intl.DateTimeFormatOptions) => (when ? new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", ...o }).format(when) : "");
   const extra: Record<string, string> = {
@@ -175,19 +196,19 @@ async function advance(run: Run) {
       await sendSms(ws, contact, render(String(cfg.body ?? ""), contact));
       break;
     case "add_tag":
-      await db.from("contacts").update({ tags: Array.from(new Set([...(contact.tags ?? []), String(cfg.tag)])) }).eq("id", contact.id);
+      checked(await db.from("contacts").update({ tags: Array.from(new Set([...(contact.tags ?? []), String(cfg.tag)])) }).eq("workspace_id", ws.id).eq("id", contact.id));
       break;
     case "remove_tag":
-      await db.from("contacts").update({ tags: (contact.tags ?? []).filter((t: string) => t !== cfg.tag) }).eq("id", contact.id);
+      checked(await db.from("contacts").update({ tags: (contact.tags ?? []).filter((t: string) => t !== cfg.tag) }).eq("workspace_id", ws.id).eq("id", contact.id));
       break;
     case "move_stage": {
       const q = db.from("stages").select("id,pipeline_id").eq("workspace_id", ws.id);
-      const { data: stage } = await (cfg.stage_id ? q.eq("id", String(cfg.stage_id)) : q.ilike("name", String(cfg.stage ?? ""))).limit(1).maybeSingle();
-      if (stage) await db.from("opportunities").update({ stage_id: stage.id }).eq("contact_id", contact.id).eq("pipeline_id", stage.pipeline_id).eq("status", "open");
+      const { data: stage } = checked(await (cfg.stage_id ? q.eq("id", String(cfg.stage_id)) : q.ilike("name", String(cfg.stage ?? ""))).limit(1).maybeSingle());
+      if (stage) checked(await db.from("opportunities").update({ stage_id: stage.id }).eq("workspace_id", ws.id).eq("contact_id", contact.id).eq("pipeline_id", stage.pipeline_id).eq("status", "open"));
       break;
     }
     case "create_task":
-      await db.from("tasks").insert({ workspace_id: ws.id, contact_id: contact.id, title: render(String(cfg.title ?? "Follow up"), contact) });
+      checked(await db.from("tasks").insert({ workspace_id: ws.id, contact_id: contact.id, title: render(String(cfg.title ?? "Follow up"), contact) }));
       break;
     case "send_whatsapp":
       await sendWhatsAppTemplate(ws, contact, String(cfg.template), ((cfg.vars as unknown as string[]) ?? []).map((v) => render(String(v), contact)), String(cfg.lang ?? "en_GB"));
@@ -196,18 +217,18 @@ async function advance(run: Run) {
       await notifyOwner(ws.id, render(String(cfg.subject ?? "Automation notification"), contact), render(String(cfg.body ?? ""), contact) + `\n\nContact: ${[contact.first_name, contact.last_name, contact.email, contact.phone].filter(Boolean).join(", ")}`);
       break;
     case "create_opportunity": {
-      const { data: open } = await db.from("opportunities").select("id").eq("contact_id", contact.id).eq("status", "open").limit(1);
+      const { data: open } = checked(await db.from("opportunities").select("id").eq("workspace_id", ws.id).eq("contact_id", contact.id).eq("status", "open").limit(1));
       if (open?.length) break;
       const sq = db.from("stages").select("id,pipeline_id").eq("workspace_id", ws.id);
-      const { data: stage } = await (cfg.stage ? sq.ilike("name", String(cfg.stage)) : sq.order("position")).limit(1).maybeSingle();
-      if (stage) await db.from("opportunities").insert({ workspace_id: ws.id, contact_id: contact.id, pipeline_id: stage.pipeline_id, stage_id: stage.id, title: render(String(cfg.title ?? "New opportunity"), contact), value: Number(cfg.value ?? 0) || 0 });
+      const { data: stage } = checked(await (cfg.stage ? sq.ilike("name", String(cfg.stage)) : sq.order("position")).limit(1).maybeSingle());
+      if (stage) checked(await db.from("opportunities").insert({ workspace_id: ws.id, contact_id: contact.id, pipeline_id: stage.pipeline_id, stage_id: stage.id, title: render(String(cfg.title ?? "New opportunity"), contact), value: Number(cfg.value ?? 0) || 0 }));
       break;
     }
     case "enrol": {
-      const { data: target } = await db.from("automations").select("id").eq("workspace_id", ws.id).ilike("name", String(cfg.automation ?? "")).maybeSingle();
+      const { data: target } = checked(await db.from("automations").select("id").eq("workspace_id", ws.id).eq("active", true).ilike("name", String(cfg.automation ?? "")).maybeSingle());
       if (target) {
-        const { data: active } = await db.from("automation_runs").select("id").eq("automation_id", target.id).eq("contact_id", contact.id).eq("status", "active").maybeSingle();
-        if (!active) await db.from("automation_runs").insert({ workspace_id: ws.id, automation_id: target.id, contact_id: contact.id });
+        const { data: active } = checked(await db.from("automation_runs").select("id").eq("workspace_id", ws.id).eq("automation_id", target.id).eq("contact_id", contact.id).eq("status", "active").maybeSingle());
+        if (!active) checked(await db.from("automation_runs").insert({ workspace_id: ws.id, automation_id: target.id, contact_id: contact.id }));
       }
       break;
     }
@@ -225,19 +246,19 @@ async function advance(run: Run) {
     }
     case "end":
       stop = true;
-      await db.from("automation_runs").update({ status: "done" }).eq("id", run.id);
+      checked(await db.from("automation_runs").update({ status: "done" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
       return;
     case "wait_until": {
       if (await evalCond(String(cfg.cond ?? ""), run, contact)) {
-        await db.from("automation_runs").update({ wait_started_at: null }).eq("id", run.id);
+        checked(await db.from("automation_runs").update({ wait_started_at: null }).eq("workspace_id", run.workspace_id).eq("id", run.id));
         break; // goal reached, move on
       }
       const started = run.wait_started_at ? new Date(run.wait_started_at) : new Date();
       if (Date.now() - started.getTime() >= Number(cfg.hours ?? 24) * 3600_000) {
-        await db.from("automation_runs").update({ wait_started_at: null }).eq("id", run.id);
+        checked(await db.from("automation_runs").update({ wait_started_at: null }).eq("workspace_id", run.workspace_id).eq("id", run.id));
         break; // timed out, move on (a following skip_unless can branch on the goal)
       }
-      await db.from("automation_runs").update({ wait_started_at: started.toISOString(), next_run_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", run.id);
+      checked(await db.from("automation_runs").update({ wait_started_at: started.toISOString(), next_run_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("workspace_id", run.workspace_id).eq("id", run.id));
       return;
     }
     case "wait_before":
@@ -253,23 +274,23 @@ async function advance(run: Run) {
       break;
     }
     case "assign_owner": {
-      const { data: mem } = await db.from("workspace_members").select("user_id").eq("workspace_id", ws.id);
+      const { data: mem } = checked(await db.from("workspace_members").select("user_id").eq("workspace_id", ws.id));
       let owner: string | undefined;
       if (String(cfg.who).toLowerCase() === "round_robin") {
         // Least-loaded teammate gets the next contact, which rotates fairly over time.
-        const counts = await Promise.all((mem ?? []).map(async (m) => ({ id: m.user_id as string, n: (await db.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", ws.id).eq("owner_id", m.user_id)).count ?? 0 })));
+        const counts = await Promise.all((mem ?? []).map(async (m) => ({ id: m.user_id as string, n: checked(await db.from("contacts").select("id", { count: "exact", head: true }).eq("workspace_id", ws.id).eq("owner_id", m.user_id)).count ?? 0 })));
         owner = counts.sort((a, b) => a.n - b.n)[0]?.id;
       } else {
-        const { data: users } = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
+        const { data: users } = checked(await db.auth.admin.listUsers({ page: 1, perPage: 1000 }));
         const u = users?.users.find((x) => x.email?.toLowerCase() === String(cfg.who).toLowerCase());
         if (u && (mem ?? []).some((m) => m.user_id === u.id)) owner = u.id;
       }
-      if (owner) await db.from("contacts").update({ owner_id: owner }).eq("id", contact.id);
+      if (owner) checked(await db.from("contacts").update({ owner_id: owner }).eq("workspace_id", ws.id).eq("id", contact.id));
       break;
     }
     case "set_field": {
       const custom = { ...(contact.custom ?? {}), [String(cfg.key)]: render(String(cfg.value ?? ""), contact) };
-      await db.from("contacts").update({ custom }).eq("id", contact.id);
+      checked(await db.from("contacts").update({ custom }).eq("workspace_id", ws.id).eq("id", contact.id));
       break;
     }
     case "split": {
@@ -288,23 +309,24 @@ async function advance(run: Run) {
       break;
     }
     case "stop_if_replied": {
-      const { count } = await db
+      const { count } = checked(await db
         .from("messages")
         .select("id", { count: "exact", head: true })
+        .eq("workspace_id", run.workspace_id)
         .eq("contact_id", contact.id)
         .eq("direction", "in")
-        .gte("created_at", run.started_at);
+        .gte("created_at", run.started_at));
       if ((count ?? 0) > 0) stop = true;
       break;
     }
   }
 
   if (stop) {
-    await db.from("automation_runs").update({ status: "stopped" }).eq("id", run.id);
+    checked(await db.from("automation_runs").update({ status: "stopped" }).eq("workspace_id", run.workspace_id).eq("id", run.id));
     return;
   }
-  await db
+  checked(await db
     .from("automation_runs")
     .update({ step_position: run.step_position + jump, next_run_at: nextAt.toISOString() })
-    .eq("id", run.id);
+    .eq("workspace_id", run.workspace_id).eq("id", run.id));
 }

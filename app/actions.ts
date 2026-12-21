@@ -699,15 +699,18 @@ export async function enrolList(fd: FormData) {
   const { ws } = await requireStaff();
   const { matchList } = await import("@/lib/lists");
   const db = await supabaseServer();
-  const { data: l } = await db.from("smart_lists").select("*").eq("id", String(fd.get("list_id"))).eq("workspace_id", ws.id).single();
+  const { data: l } = must(await db.from("smart_lists").select("*").eq("id", String(fd.get("list_id"))).eq("workspace_id", ws.id).single());
   const autoId = String(fd.get("automation_id"));
-  if (!l || !autoId) return;
-  const people = await matchList(ws.id, l.filter);
+  if (!l || !autoId) throw new Error("List or automation not found.");
   const admin = supabaseAdmin();
+  // The admin client bypasses RLS, so confirm the automation belongs to this workspace before enrolling anyone.
+  const { data: auto } = must(await admin.from("automations").select("id").eq("id", autoId).eq("workspace_id", ws.id).eq("active", true).maybeSingle());
+  if (!auto) throw new Error("Active automation not found.");
+  const people = await matchList(ws.id, l.filter);
   let n = 0;
   for (const c of people.slice(0, 500)) {
-    const { data: active } = await admin.from("automation_runs").select("id").eq("automation_id", autoId).eq("contact_id", c.id).eq("status", "active").maybeSingle();
-    if (!active) { await admin.from("automation_runs").insert({ workspace_id: ws.id, automation_id: autoId, contact_id: c.id }); n++; }
+    const { data: active } = must(await admin.from("automation_runs").select("id").eq("automation_id", autoId).eq("contact_id", c.id).eq("status", "active").eq("workspace_id", ws.id).maybeSingle());
+    if (!active) { must(await admin.from("automation_runs").insert({ workspace_id: ws.id, automation_id: autoId, contact_id: c.id })); n++; }
   }
   redirect(`/lists?enrolled=${n}`);
 }
@@ -1023,15 +1026,15 @@ export async function bulkEnrol(fd: FormData) {
   const autoId = String(fd.get("automation_id") ?? "");
   if (!autoId || !list.length) redirect("/contacts?error=" + encodeURIComponent("Select contacts and an automation first"));
   const admin = supabaseAdmin();
-  const { data: a } = await admin.from("automations").select("id").eq("id", autoId).eq("workspace_id", ws.id).maybeSingle();
+  const { data: a } = must(await admin.from("automations").select("id").eq("id", autoId).eq("workspace_id", ws.id).eq("active", true).maybeSingle());
   if (!a) redirect("/contacts?error=" + encodeURIComponent("Automation not found"));
   // Only enrol contacts that belong to this workspace (the admin client bypasses RLS).
-  const { data: owned } = await admin.from("contacts").select("id").eq("workspace_id", ws.id).in("id", list);
+  const { data: owned } = must(await admin.from("contacts").select("id").eq("workspace_id", ws.id).in("id", list));
   const ownedIds = (owned ?? []).map((c) => c.id);
   let n = 0;
   for (const cid of ownedIds) {
-    const { data: active } = await admin.from("automation_runs").select("id").eq("automation_id", autoId).eq("contact_id", cid).eq("status", "active").maybeSingle();
-    if (!active) { await admin.from("automation_runs").insert({ workspace_id: ws.id, automation_id: autoId, contact_id: cid }); n++; }
+    const { data: active } = must(await admin.from("automation_runs").select("id").eq("automation_id", autoId).eq("contact_id", cid).eq("status", "active").eq("workspace_id", ws.id).maybeSingle());
+    if (!active) { must(await admin.from("automation_runs").insert({ workspace_id: ws.id, automation_id: autoId, contact_id: cid })); n++; }
   }
   redirect(`/contacts?done=${encodeURIComponent(`Enrolled ${n} contact${n === 1 ? "" : "s"}`)}`);
 }
