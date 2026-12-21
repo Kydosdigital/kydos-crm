@@ -7,19 +7,25 @@ export type Channel = "email" | "sms" | "whatsapp";
 export const CAP: Record<Channel, number> = { email: 90, sms: 100, whatsapp: 100 };
 type Contact = Awaited<ReturnType<typeof matchList>>[number];
 
-/** Contacts who can receive this channel (opt-outs and missing addresses excluded), capped per send. */
+/** Exact eligible count for a tag, or a completely evaluated smart list.
+ * A cap is a hard pre-send guard, never permission to silently truncate.
+ */
 export async function audience(wsId: string, a: { tag?: string | null; listId?: string | null }, channel: Channel) {
   const db = supabaseAdmin();
-  let people: Contact[] = [];
   if (a.listId) {
-    const { data: l } = await db.from("smart_lists").select("filter").eq("id", a.listId).eq("workspace_id", wsId).single();
-    people = l ? await matchList(wsId, l.filter) : [];
-  } else if (a.tag) {
-    const r = await db.from("contacts").select("*").eq("workspace_id", wsId).contains("tags", [a.tag]).limit(5000);
-    people = (r.data ?? []) as Contact[];
+    const { data: l, error } = await db.from("smart_lists").select("filter").eq("id", a.listId).eq("workspace_id", wsId).single();
+    if (error || !l) throw new Error("Smart list not found.");
+    const people = await matchList(wsId, l.filter, {requireComplete:true});
+    const ok = people.filter(c => channel === "email" ? c.email?.trim() && !c.email_opt_out : c.phone?.trim() && !c.sms_opt_out);
+    return {total:ok.length,people:ok.length <= CAP[channel] ? ok : []};
   }
-  const ok = people.filter((c) => (channel === "email" ? c.email && !c.email_opt_out : c.phone && !c.sms_opt_out));
-  return { total: ok.length, people: ok.slice(0, CAP[channel]) };
+  if (!a.tag) throw new Error("Select a campaign audience.");
+  const field=channel==="email" ? "email" : "phone";
+  const optOut=channel==="email" ? "email_opt_out" : "sms_opt_out";
+  const r=await db.from("contacts").select("*",{count:"exact"}).eq("workspace_id",wsId).contains("tags",[a.tag])
+    .eq(optOut,false).not(field,"is",null).neq(field,"").order("id").limit(CAP[channel]+1);
+  if (r.error || r.count === null || (r.count <= CAP[channel] && (r.data ?? []).length !== r.count)) throw new Error("Campaign audience could not be completely evaluated.");
+  return {total:r.count,people:r.count <= CAP[channel] ? (r.data ?? []) as Contact[] : []};
 }
 
 export type Message = { channel: Channel; subject?: string | null; body?: string | null; wa_template?: string | null; wa_lang?: string | null };

@@ -56,3 +56,9 @@ jobs:
           grep -qx 1 /tmp/claim-one.txt
           echo CORE_CONCURRENT_CLAIM_PASS
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/core_migrations_assert.sql
+      - name: Replay gated email dispatch migrations and test receipt and consent safety
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0040_email_campaign_pilot.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0041_legacy_campaign_status.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/email_campaign_pilot_assert.sql

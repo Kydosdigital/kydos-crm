@@ -10,9 +10,10 @@ export type ListFilter = {
 type C = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; company: string | null; tags: string[]; custom: Record<string, unknown>; source: string | null; created_at: string; email_opt_out: boolean; sms_opt_out: boolean; workspace_id: string };
 
 /** Contacts matching a smart list filter. Capped at 5000 rows. */
-export async function matchList(wsId: string, f: ListFilter): Promise<C[]> {
+export async function matchList(wsId: string, f: ListFilter, options?: {requireComplete?: boolean}): Promise<C[]> {
   const db = supabaseAdmin();
-  let q = db.from("contacts").select("*").eq("workspace_id", wsId).limit(5000);
+  if (options?.requireComplete && f.state) throw new Error("Engagement-state audiences require the durable campaign integration.");
+  let q = db.from("contacts").select("*", options?.requireComplete ? {count:"exact"} : undefined).eq("workspace_id", wsId).limit(5000);
   if (f.tags_all?.length) q = q.contains("tags", f.tags_all);
   if (f.tags_any?.length) q = q.overlaps("tags", f.tags_any);
   if (f.source) q = q.eq("source", f.source);
@@ -20,7 +21,9 @@ export async function matchList(wsId: string, f: ListFilter): Promise<C[]> {
   if (f.has_phone) q = q.not("phone", "is", null);
   if (f.created_within_days) q = q.gte("created_at", new Date(Date.now() - f.created_within_days * 864e5).toISOString());
   if (f.q) q = q.or(`first_name.ilike.%${f.q}%,last_name.ilike.%${f.q}%,email.ilike.%${f.q}%,company.ilike.%${f.q}%`);
-  let rows = ((await q).data ?? []) as C[];
+  const result = await q;
+  if (options?.requireComplete && (result.error || result.count === null || result.count !== (result.data ?? []).length)) throw new Error("Smart list could not be completely evaluated. Use a tag or a smaller list.");
+  let rows = (result.data ?? []) as C[];
   if (f.tags_none?.length) rows = rows.filter((c) => !f.tags_none!.some((t) => c.tags.includes(t)));
   if (f.field) {
     const [k, v] = f.field.split("=");

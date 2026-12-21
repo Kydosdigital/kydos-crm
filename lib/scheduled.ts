@@ -1,34 +1,53 @@
 import { supabaseAdmin } from "./supabase/admin";
-import { audience, deliver, type Channel } from "./campaign";
+import { audience, deliver, CAP, type Channel } from "./campaign";
 import { fireTrigger } from "./automation";
 import { logActivity } from "./log";
 
-/** Sends any scheduled bulk emails that are now due (capped at 90 per send to stay inside the free Resend limit). */
+/** Legacy scheduled sends are bounded and fail closed, rather than silently
+ * dropping part of an audience. A partial/uncertain result is not marked sent. */
 export async function processScheduledSends() {
   const db = supabaseAdmin();
-  const { data: due } = await db.from("scheduled_sends").select("*").eq("status", "scheduled").lte("send_at", new Date().toISOString()).limit(3);
-  let total = 0;
+  const { data: due,error: dueError } = await db.from("scheduled_sends").select("*").eq("status","scheduled").lte("send_at",new Date().toISOString()).limit(3);
+  if (dueError) throw new Error("Scheduled campaign lookup failed.");
+  let total=0;
   for (const s of due ?? []) {
-    const { data: claimed } = await db.from("scheduled_sends").update({ status: "sending" }).eq("id", s.id).eq("status", "scheduled").select("id");
+    const { data:claimed,error:claimError }=await db.from("scheduled_sends").update({status:"sending"}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","scheduled").select("id");
+    if (claimError) throw new Error("Scheduled campaign claim failed.");
     if (!claimed?.length) continue;
-    const { data: ws } = await db.from("workspaces").select("*").eq("id", s.workspace_id).single();
-    if (!ws) continue;
-    const ch = (s.channel ?? "email") as Channel;
-    const { people } = await audience(ws.id, { tag: s.tag, listId: s.list_id }, ch);
-    let sent = 0;
-    for (const c of people) if ((await deliver(ws, c, { channel: ch, subject: s.subject, body: s.body, wa_template: s.wa_template, wa_lang: s.wa_lang })).ok) sent++;
-    await db.from("scheduled_sends").update({ status: "sent", sent_count: sent }).eq("id", s.id);
-    if (s.repeat && s.repeat !== "none") {
-      // Queue the next occurrence. Cancelling that queued row stops the series.
-      const next = new Date(s.send_at);
-      if (s.repeat === "weekly") next.setUTCDate(next.getUTCDate() + 7);
-      else if (s.repeat === "fortnightly") next.setUTCDate(next.getUTCDate() + 14);
-      else next.setUTCMonth(next.getUTCMonth() + 1);
-      const { id: _id, created_at: _c, status: _s, sent_count: _n, ...rest } = s;
-      await db.from("scheduled_sends").insert({ ...rest, send_at: next.toISOString(), status: "scheduled", sent_count: 0 });
+    let sent=0;
+    let attempted=false;
+    try {
+      const {data:ws,error:workspaceError}=await db.from("workspaces").select("*").eq("id",s.workspace_id).single();
+      if (workspaceError || !ws) throw new Error("Workspace unavailable.");
+      const ch=(s.channel ?? "email") as Channel;
+      const {emailPilotConfigured}=await import("./emailCampaignPilot");
+      if (ch==="email" && s.tag && !s.list_id && emailPilotConfigured(ws.id)) {
+        throw new Error("Legacy tagged email schedule requires review and recreation in the queue pilot.");
+      }
+      const selection=await audience(ws.id,{tag:s.tag,listId:s.list_id},ch);
+      if (!selection.total || selection.total>CAP[ch]) throw new Error("Audience is empty or exceeds the safe legacy limit.");
+      for (const c of selection.people) {
+        attempted=true;
+        if ((await deliver(ws,c,{channel:ch,subject:s.subject,body:s.body,wa_template:s.wa_template,wa_lang:s.wa_lang})).ok) sent++;
+      }
+      const all=sent===selection.total;
+      const {error:finalError}=await db.from("scheduled_sends").update({status:all?"sent":"failed",sent_count:sent,last_error:all?null:"Some provider outcomes failed or are unknown; review before resending."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
+      if (finalError) throw new Error("Campaign outcome could not be recorded.");
+      if (all && s.repeat && s.repeat!=="none") {
+        const next=new Date(s.send_at);
+        if (s.repeat==="weekly") next.setUTCDate(next.getUTCDate()+7);
+        else if (s.repeat==="fortnightly") next.setUTCDate(next.getUTCDate()+14);
+        else next.setUTCMonth(next.getUTCMonth()+1);
+        const { id:_id,created_at:_c,status:_s,sent_count:_n,last_error:_e,...rest }=s;
+        const {error}=await db.from("scheduled_sends").insert({...rest,send_at:next.toISOString(),status:"scheduled",sent_count:0});
+        if (error) console.error("Next campaign recurrence not created",s.id);
+      }
+      await logActivity(ws.id,"scheduler",all?"scheduled broadcast accepted":"scheduled broadcast requires review","broadcast",s.id,`${sent} of ${selection.total} accepted`);
+    } catch {
+      const {error}=await db.from("scheduled_sends").update({status:attempted?"failed":"blocked",sent_count:sent,last_error:attempted?"Partial or uncertain provider outcome; review before resending.":"Audience or schedule could not be safely evaluated. No recipients dispatched."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
+      if (error) console.error("Scheduled campaign reconciliation required",s.id);
     }
-    await logActivity(ws.id, "scheduler", "scheduled broadcast sent", "broadcast", s.id, `${sent} sent`);
-    total += sent;
+    total+=sent;
   }
   return total;
 }

@@ -482,18 +482,46 @@ export async function sendBroadcast(fd: FormData) {
   if (fd.get("confirm") !== "on") redirect(`${back}&error=Tick the consent confirmation first`);
   const msg = { channel, subject, body, wa_template: template, wa_lang: s(fd, "wa_lang") || "en_GB" };
   const sendAt = s(fd, "send_at");
+  let when: string | null = null;
   if (sendAt) {
-    const when = new Date(new Date(sendAt + "Z").getTime() - londonOffsetMs(sendAt));
-    must(await db.from("scheduled_sends").insert({ workspace_id: ws.id, tag: listId ? null : tag, list_id: listId || null, send_at: when.toISOString(), repeat: ["weekly","fortnightly","monthly"].includes(String(fd.get("repeat"))) ? String(fd.get("repeat")) : "none", ...msg }));
-    await logActivity(ws.id, "user", `scheduled ${channel} campaign`, "broadcast", undefined, subject ?? template ?? body?.slice(0, 40));
-    redirect(`/broadcast?scheduled=1`);
+    const d = new Date(new Date(sendAt + "Z").getTime() - londonOffsetMs(sendAt));
+    if (!Number.isFinite(d.getTime()) || d.getTime() <= Date.now()) redirect(`${back}&error=Choose a valid future schedule time`);
+    when = d.toISOString();
   }
-  const { audience, deliver } = await import("@/lib/campaign");
-  const { people } = await audience(ws.id, { tag, listId }, channel);
-  let sent = 0;
-  for (const c of people) if ((await deliver(ws, c, msg)).ok) sent++;
-  await logActivity(ws.id, "user", `sent ${channel} campaign`, "broadcast", undefined, `${sent} of ${people.length} sent`);
-  redirect(`/broadcast?done=${sent}&of=${people.length}`);
+  const pilot = await import("@/lib/emailCampaignPilot");
+  if (channel === "email" && tag && !listId && pilot.emailPilotConfigured(ws.id)) {
+    if (!pilot.emailPilotEnabled(ws.id)) redirect(`${back}&error=Tagged email campaign dispatch is paused in this workspace`);
+    if (fd.get("repeat") && fd.get("repeat") !== "none") redirect(`${back}&error=Recurring email campaigns are not available in the queue pilot`);
+    try {
+      await pilot.enqueueEmailPilot(ws.id, {key:String(fd.get("request_key") ?? ""),tag,subject:subject!,body:body!,dueAt:when});
+    } catch {
+      redirect(`${back}&error=Campaign queue request failed. Check recent campaigns before submitting again`);
+    }
+    redirect("/broadcast?queued=1&channel=email");
+  }
+  const { audience, deliver, CAP } = await import("@/lib/campaign");
+  let selection: Awaited<ReturnType<typeof audience>>;
+  try { selection = await audience(ws.id,{tag,listId},channel); }
+  catch { redirect(`${back}&error=Audience could not be fully evaluated. No message was sent`); }
+  if (selection.total > CAP[channel]) redirect(`${back}&error=${encodeURIComponent(`Audience contains ${selection.total} eligible contacts; the current limit is ${CAP[channel]}. Nothing was sent or scheduled.`)}`);
+  if (!selection.total) redirect(`${back}&error=No eligible recipients`);
+  if (when) {
+    must(await db.from("scheduled_sends").insert({ workspace_id: ws.id, tag: listId ? null : tag, list_id: listId || null, send_at: when, repeat: ["weekly","fortnightly","monthly"].includes(String(fd.get("repeat"))) ? String(fd.get("repeat")) : "none", ...msg }));
+    await logActivity(ws.id, "user", `scheduled ${channel} campaign`, "broadcast", undefined, subject ?? template ?? body?.slice(0, 40));
+    redirect("/broadcast?scheduled=1");
+  }
+  let sent=0;
+  for (const c of selection.people) if ((await deliver(ws,c,msg)).ok) sent++;
+  await logActivity(ws.id, "user", `sent ${channel} campaign`, "broadcast", undefined, `${sent} of ${selection.total} accepted`);
+  redirect(`/broadcast?done=${sent}&of=${selection.total}`);
+}
+
+export async function cancelQueuedEmailCampaign(fd: FormData) {
+  const {ws}=await requireStaff();
+  const {cancelEmailPilot}=await import("@/lib/emailCampaignPilot");
+  try { await cancelEmailPilot(ws.id,String(fd.get("id") ?? "")); }
+  catch { redirect("/broadcast?error=Campaign could not be cancelled"); }
+  revalidatePath("/broadcast");
 }
 
 /** Offset of Europe/London from UTC at a given local datetime-local string (handles BST). */

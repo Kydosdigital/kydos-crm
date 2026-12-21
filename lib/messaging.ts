@@ -67,7 +67,7 @@ async function log(row: Record<string, unknown>) {
   await supabaseAdmin().from("messages").insert(row);
 }
 
-export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string) {
+export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean }) {
   const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body };
   if (!c.email || c.email_opt_out) {
     await log({ ...base, status: "failed", error: c.email ? "Contact opted out" : "No email address" });
@@ -79,7 +79,8 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
   }
   const unsub = `${appUrl()}/u/${c.id}?t=${unsubToken(c.id)}`;
   const db = supabaseAdmin();
-  const { data: row } = await db.from("messages").insert({ ...base, status: "queued" }).select("id").single();
+  const { data: row, error: recordError } = await db.from("messages").insert({ ...base, status: "queued" }).select("id").single();
+  if (options?.requireReceipt && (recordError || !row)) return { ok: false as const, error: "message record unavailable" };
   const html = brandEmail(ws, body, { unsubscribeUrl: unsub, preheader: body.replace(/\s+/g, " ").slice(0, 110) });
   try {
     const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
@@ -92,11 +93,12 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
       headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     });
     if (error) throw new Error(error.message);
-    if (row) await db.from("messages").update({ status: "sent", provider_id: data?.id }).eq("id", row.id);
-    return { ok: true as const };
+    if (options?.requireReceipt && !data?.id) throw new Error("Provider acknowledgement uncertain; do not retry.");
+    if (row) await db.from("messages").update({ status: "sent", provider_id: data?.id }).eq("id", row.id).eq("workspace_id", ws.id);
+    return { ok: true as const, providerId: data?.id ?? null };
   } catch (e) {
-    if (row) await db.from("messages").update({ status: "failed", error: String(e) }).eq("id", row.id);
-    return { ok: false as const, error: String(e) };
+    if (row) await db.from("messages").update({ status: "failed", error: options?.requireReceipt ? "Provider outcome uncertain; do not automatically retry." : String(e) }).eq("id", row.id).eq("workspace_id", ws.id);
+    return { ok: false as const, error: options?.requireReceipt ? "unknown acknowledgement" : String(e) };
   }
 }
 
