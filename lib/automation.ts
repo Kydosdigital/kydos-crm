@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { supabaseAdmin } from "./supabase/admin";
 import { render as baseRender, sendEmail, sendSms, unsubToken } from "./messaging";
-import { createHmac } from "crypto";
+import { sendAutomationWebhook } from "./automationWebhook";
 import { notifyOwner } from "./notify";
 import { sendWhatsAppTemplate } from "./whatsapp";
 import { enrolAutomationOnce } from "./automationEnrolment";
@@ -131,7 +131,6 @@ function requireAccepted(result: { ok: boolean; error?: string }, channel: strin
 
 type Run = { id: string; workspace_id: string; automation_id: string; contact_id: string; step_position: number; started_at: string; context: Record<string, unknown> | null; wait_started_at: string | null; claim_token: string };
 
-const SSRF = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1)/i;
 
 async function evalCond(raw: string, run: Run, contact: any): Promise<boolean> {
   const db = supabaseAdmin();
@@ -330,13 +329,8 @@ async function advance(run: Run) {
       break;
     }
     case "webhook": {
-      const url = String(cfg.url ?? "");
-      let host = "";
-      try { const u = new URL(url); if (u.protocol !== "https:") throw new Error("https only"); host = u.hostname; } catch { throw new Error(`Webhook step: invalid URL ${url}`); }
-      if (SSRF.test(host)) throw new Error("Webhook step: private addresses are blocked");
       const payload = JSON.stringify({ event: "automation_step", automation_id: run.automation_id, contact: { id: contact.id, first_name: contact.first_name, last_name: contact.last_name, email: contact.email, phone: contact.phone, company: contact.company, tags: contact.tags, custom: contact.custom }, booking: booking ?? null });
-      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Kydos-Signature": createHmac("sha256", process.env.CRON_SECRET!).update(payload).digest("hex") }, body: payload, signal: AbortSignal.timeout(10000) });
-      if (!r.ok) throw new Error(`Webhook ${host} returned ${r.status}`);
+      await sendAutomationWebhook(String(cfg.url ?? ""),payload);
       break;
     }
     case "stop_if_replied": {
