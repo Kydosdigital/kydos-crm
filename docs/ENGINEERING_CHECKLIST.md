@@ -65,7 +65,7 @@ After this PR: 76 unit tests pass and 70 Playwright tests pass (35 on desktop, 3
 | `mail_connections` | Intentional | RLS on with no policies, so it is service-role only. It holds OAuth tokens |
 | Server actions scope writes to the active workspace | **Broken, fixed in #51** | 29 `update` and `delete` calls in `app/actions.ts` filtered by record id only. RLS still limited them to workspaces the user belongs to, but a user in two workspaces could change a record in workspace B while working in A, and the service-role calls in `mergeContact` and `importContacts` had no tenant boundary at all. #51 adds the workspace filter everywhere, plus a test that fails if any new unscoped write appears |
 | `enrolList` service-role write across tenants | **Broken, fix already open in #16** | Not duplicated in #51. #16 should be prioritised |
-| Pages that read a record by id | Low risk | Several detail pages read by id without a workspace filter. RLS limits these to the user's own workspaces, so the cross-tenant exposure is between workspaces the same user belongs to. Worth tightening alongside #51 |
+| Pages that read a record by id | **Pass**, tightened in #51 | The contact page returns 404 unless the contact is in the active workspace, and the inbox only opens a thread from this workspace's list, so their related reads were already guarded. #51 adds explicit workspace filters as defence in depth, with a test |
 | Automation run queries | Open in #26 | Not duplicated |
 | Negative cross-tenant UAT (Beta ids from an Alpha session) | **Not run** | [STAGING_UAT.md](STAGING_UAT.md) P0 matrix items 4 to 6 need the six staging users |
 
@@ -140,5 +140,4 @@ Read-only review of the 26 open PRs at the time of the audit. None were modified
 2. Run the staging P0 role matrix ([STAGING_UAT.md](STAGING_UAT.md)) for auth, invitations, workspace switching and cross-tenant negatives.
 3. MCP: accept the key only in a header (after #47, #49 and #16 settle, since they all edit the MCP route).
 4. Report errors from delete, toggle and remove-member actions.
-5. Tighten by-id page reads with a workspace filter.
-6. Check pages with wide tables on phones once #53 is in.
+5. Check pages with wide tables on phones once #53 is in.
