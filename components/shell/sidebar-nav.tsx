@@ -25,7 +25,7 @@ export function SidebarNav({ counts = {}, hidden = [] }: { counts?: Record<strin
                     {active && <span aria-hidden className="absolute -left-3 top-1.5 h-5 w-[3px] rounded-r-full bg-spark" />}
                     <Icon className={`h-4 w-4 shrink-0 ${active ? "text-spark" : "opacity-80 group-hover:opacity-100"}`} aria-hidden />
                     <span className="truncate">{label}</span>
-                    {counts[href] > 0 && <span className="ml-auto rounded-full bg-spark px-1.5 text-[10.5px] font-semibold leading-[18px] text-[#0b1f1a] tabular">{counts[href] > 99 ? "99+" : counts[href]}</span>}
+                    {counts[href] > 0 && <span className="ml-auto rounded-full bg-spark px-1.5 text-[10.5px] font-semibold leading-[18px] text-spark-ink tabular">{counts[href] > 99 ? "99+" : counts[href]}</span>}
                   </Link>
                 </li>
               );

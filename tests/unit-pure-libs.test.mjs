@@ -81,7 +81,7 @@ test("branded email carries the business address and unsubscribe link (PECR foot
   const html = brandEmail({ name: "Acme <Ltd>", business_address: "1 High St", brand_color: "not-a-colour" }, "Hi", { unsubscribeUrl: "https://app.example/u/1?t=x" });
   assert.ok(html.includes("Acme &lt;Ltd&gt;, 1 High St"));
   assert.ok(html.includes('href="https://app.example/u/1?t=x"'));
-  assert.ok(html.includes("#0e5a48"), "invalid brand colours fall back to the default");
+  assert.ok(html.includes("#8f0000"), "invalid brand colours fall back to the default");
   const text = brandText({ name: "Acme", business_address: "1 High St" }, "[button: Book | https://cal.example/x]", "https://app.example/u/1");
   assert.ok(text.includes("Book: https://cal.example/x"));
   assert.ok(text.includes("Unsubscribe: https://app.example/u/1"));
