@@ -7,8 +7,7 @@ import { sendMetaEvent } from "@/lib/capi";
 import { receiveSocialDM } from "@/lib/social";
 
 // Meta app -> Webhooks. Callback URL: <app>/api/webhooks/meta, verify token = META_VERIFY_TOKEN.
-// Subscribe: Page > leadgen (Facebook lead forms); WhatsApp Business Account > messages (inbound replies and delivery status).
-// Env: META_VERIFY_TOKEN, META_APP_SECRET, META_PAGE_TOKEN (page access token with leads_retrieval), MCP_WORKSPACE_SLUG.
+// Subscribe to Page leadgen and messages, Instagram messages, and WhatsApp Business Account messages.
 
 export function GET(req: Request) {
   const u = new URL(req.url);
@@ -29,7 +28,7 @@ type LeadField = { name: string; values: string[] };
 
 async function handleLead(wsId: string, leadgenId: string, formId?: string) {
   const db = supabaseAdmin();
-  const r = await fetch(`https://graph.facebook.com/v23.0/${leadgenId}?access_token=${process.env.META_PAGE_TOKEN}`);
+  const r = await fetch(`https://graph.facebook.com/v23.0/${leadgenId}`, { headers: { Authorization: `Bearer ${process.env.META_PAGE_TOKEN}` } });
   const j = (await r.json()) as { field_data?: LeadField[]; error?: { message: string } };
   if (!r.ok || !j.field_data) {
     await notifyOwner(wsId, "Facebook lead could not be fetched", `Lead ${leadgenId}: ${j.error?.message ?? r.status}`);
@@ -71,10 +70,17 @@ export async function POST(req: Request) {
   if (!validSignature(raw, req.headers.get("x-hub-signature-256"))) return new Response("Invalid signature", { status: 403 });
   const body = JSON.parse(raw);
   const db = supabaseAdmin();
-  const { data: ws } = await db.from("workspaces").select("id").eq("slug", process.env.MCP_WORKSPACE_SLUG ?? "kydos-digital").single();
+  const wsId = process.env.META_WORKSPACE_ID;
+  if (!wsId) return new Response("ok");
+  const { data: ws } = await db.from("workspaces").select("id").eq("id", wsId).maybeSingle();
   if (!ws) return new Response("ok");
 
   for (const entry of body.entry ?? []) {
+    const assetId = body.object === "page" ? process.env.META_PAGE_ID
+      : body.object === "instagram" ? process.env.META_INSTAGRAM_ACCOUNT_ID
+      : body.object === "whatsapp_business_account" ? process.env.WHATSAPP_WABA_ID
+      : undefined;
+    if (!assetId || String(entry.id) !== assetId) continue;
     // Messenger (object "page") and Instagram DMs (object "instagram") arrive as entry.messaging[]
     for (const ev of entry.messaging ?? []) {
       if (ev.message && !ev.message.is_echo && ev.sender?.id) {
@@ -82,11 +88,12 @@ export async function POST(req: Request) {
       }
     }
     for (const ch of entry.changes ?? []) {
-      if (ch.field === "leadgen") {
+      if (body.object === "page" && ch.field === "leadgen") {
         try { await handleLead(ws.id, ch.value.leadgen_id, ch.value.form_id); } catch (e) { console.error("lead", e); }
       }
-      if (ch.field === "messages") {
+      if (body.object === "whatsapp_business_account" && ch.field === "messages") {
         const v = ch.value ?? {};
+        if (!process.env.WHATSAPP_PHONE_NUMBER_ID || String(v.metadata?.phone_number_id) !== process.env.WHATSAPP_PHONE_NUMBER_ID) continue;
         for (const m of v.messages ?? []) {
           const phone = toE164("+" + String(m.from));
           let { data: c } = await db.from("contacts").select("id,sms_opt_out").eq("workspace_id", ws.id).eq("phone", phone!).maybeSingle();
@@ -104,10 +111,10 @@ export async function POST(req: Request) {
         for (const s of v.statuses ?? []) {
           const map: Record<string, string> = { delivered: "delivered", read: "delivered", failed: "failed", sent: "sent" };
           if (s.status === "delivered" || s.status === "read") {
-            const { data: wm } = await db.from("messages").select("id,contact_id").eq("provider_id", s.id).maybeSingle();
+            const { data: wm } = await db.from("messages").select("id,contact_id").eq("workspace_id", ws.id).eq("channel", "whatsapp").eq("provider_id", s.id).maybeSingle();
             if (wm) await db.from("message_events").insert({ workspace_id: ws.id, message_id: wm.id, contact_id: wm.contact_id, type: s.status });
           }
-          if (map[s.status]) await db.from("messages").update({ status: map[s.status], ...(s.status === "failed" ? { error: s.errors?.[0]?.title } : {}) }).eq("provider_id", s.id);
+          if (map[s.status]) await db.from("messages").update({ status: map[s.status], ...(s.status === "failed" ? { error: s.errors?.[0]?.title } : {}) }).eq("workspace_id", ws.id).eq("channel", "whatsapp").eq("provider_id", s.id);
         }
       }
     }

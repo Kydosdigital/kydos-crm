@@ -10,8 +10,8 @@ const TONE = { APPROVED: "success", PENDING: "warning", REJECTED: "danger", PAUS
 
 export default async function WhatsApp({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
   const { msg, error } = await searchParams;
-  await requireAdmin();
-  const res = await listWaTemplates();
+  const { ws } = await requireAdmin();
+  const res = await listWaTemplates(ws.id);
   return (
     <Page>
       <PageHeader title="WhatsApp templates" description="WhatsApp only lets you start a conversation with an approved template. Write one, send it to Meta for approval, then use it in campaigns and automations." />

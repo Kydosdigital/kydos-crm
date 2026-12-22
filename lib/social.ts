@@ -1,9 +1,13 @@
 import { fireTrigger } from "./automation";
+import { ownsMetaConnection } from "./meta-connection";
 import { supabaseAdmin } from "./supabase/admin";
 
 const GRAPH = "https://graph.facebook.com/v23.0";
 export type SocialChannel = "messenger" | "instagram";
 const KEY: Record<SocialChannel, string> = { messenger: "messenger_psid", instagram: "instagram_id" };
+type MetaConversation = {
+  messages?: { data?: { id: string; message?: string; from?: { id: string } }[] };
+};
 
 /** Finds or creates the contact for a Messenger/Instagram sender and logs the inbound message. */
 export async function receiveSocialDM(wsId: string, channel: SocialChannel, senderId: string, text: string, mid: string) {
@@ -14,7 +18,7 @@ export async function receiveSocialDM(wsId: string, channel: SocialChannel, send
   if (!id) {
     let first: string | undefined, last: string | undefined;
     try {
-      const r = await fetch(`${GRAPH}/${senderId}?fields=${channel === "messenger" ? "first_name,last_name" : "name,username"}&access_token=${process.env.META_PAGE_TOKEN}`);
+      const r = await fetch(`${GRAPH}/${senderId}?fields=${channel === "messenger" ? "first_name,last_name" : "name,username"}`, { headers: { Authorization: `Bearer ${process.env.META_PAGE_TOKEN}` } });
       const j = await r.json();
       if (channel === "messenger") { first = j.first_name; last = j.last_name; } else { first = j.name ?? j.username; }
     } catch { /* name is optional */ }
@@ -31,22 +35,25 @@ export async function receiveSocialDM(wsId: string, channel: SocialChannel, send
  * Safe to run repeatedly: messages already stored (matched by Meta message id) are skipped.
  */
 export async function syncSocialInbox(wsId: string) {
+  if (!ownsMetaConnection(wsId)) return { imported: 0, error: "Facebook and Instagram are not connected to this workspace." };
   const token = process.env.META_PAGE_TOKEN;
-  if (!token) return { imported: 0, error: "META_PAGE_TOKEN is not set" };
+  const pageId = process.env.META_PAGE_ID;
+  if (!token || !pageId) return { imported: 0, error: "Facebook Page is not configured." };
   const db = supabaseAdmin();
   let imported = 0;
   try {
-    const me = await (await fetch(`${GRAPH}/me?fields=id&access_token=${token}`)).json();
     for (const channel of ["messenger", "instagram"] as SocialChannel[]) {
-      const r = await fetch(`${GRAPH}/me/conversations?platform=${channel}&limit=25&fields=messages.limit(15){id,message,from,created_time}&access_token=${token}`);
-      const j = await r.json();
-      if (!r.ok) { if (channel === "messenger") return { imported, error: j?.error?.message ?? `Meta ${r.status}` }; continue; }
+      const ownId: string | undefined = channel === "instagram" ? process.env.META_INSTAGRAM_ACCOUNT_ID : pageId;
+      if (!ownId) continue;
+      const r = await fetch(`${GRAPH}/${pageId}/conversations?platform=${channel}&limit=25&fields=messages.limit(15){id,message,from,created_time}`, { headers: { Authorization: `Bearer ${token}` } });
+      const j = await r.json() as { data?: MetaConversation[]; error?: { message: string } };
+      if (!r.ok) return { imported, error: j?.error?.message ?? `Meta ${r.status}` };
       for (const conv of j.data ?? []) {
         for (const m of [...(conv.messages?.data ?? [])].reverse()) {
           if (!m.message) continue;
           const { data: dup } = await db.from("messages").select("id").eq("workspace_id", wsId).eq("provider_id", m.id).maybeSingle();
           if (dup) continue;
-          if (m.from?.id && m.from.id !== me.id) {
+          if (m.from?.id && m.from.id !== ownId && m.from.id !== pageId) {
             await receiveSocialDM(wsId, channel, m.from.id, m.message, m.id);
             imported++;
           }
@@ -57,17 +64,20 @@ export async function syncSocialInbox(wsId: string) {
   } catch (e) { return { imported, error: String(e) }; }
 }
 
-/** Replies to a Messenger/Instagram contact. Allowed within 24h of their last message (7 days with the human agent tag). */
+/** Replies to a Messenger or Instagram contact within Meta's standard messaging window. */
 export async function sendSocialDM(wsId: string, c: { id: string; custom: Record<string, unknown> | null }, channel: SocialChannel, body: string) {
+  if (!ownsMetaConnection(wsId)) return { ok: false as const, error: "Facebook and Instagram are not connected to this workspace." };
   const db = supabaseAdmin();
   const base = { workspace_id: wsId, contact_id: c.id, channel, direction: "out", body };
   try {
     const rid = (c.custom ?? {})[KEY[channel]];
     if (!rid) throw new Error(`This contact has no ${channel} identity`);
     if (!process.env.META_PAGE_TOKEN) throw new Error("META_PAGE_TOKEN is not set");
-    const r = await fetch(`${GRAPH}/me/messages?access_token=${process.env.META_PAGE_TOKEN}`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipient: { id: String(rid) }, message: { text: body }, messaging_type: "MESSAGE_TAG", tag: "HUMAN_AGENT" }),
+    const pageId = process.env.META_PAGE_ID;
+    if (!pageId || (channel === "instagram" && !process.env.META_INSTAGRAM_ACCOUNT_ID)) throw new Error("This Meta account is not configured.");
+    const r = await fetch(`${GRAPH}/${pageId}/messages`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.META_PAGE_TOKEN}` },
+      body: JSON.stringify({ recipient: { id: String(rid) }, message: { text: body }, messaging_type: "RESPONSE" }),
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j?.error?.message ?? `Meta ${r.status}`);

@@ -138,7 +138,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                   <input type="hidden" name="return_to_inbox" value="yes" />
                   {error && <p role="alert" className="alert alert-danger">{error}</p>}
                   <div className="flex gap-2">
-                    <select name="channel" aria-label="Channel" defaultValue={active?.channel === "whatsapp" ? "whatsapp" : active?.channel === "email" ? "email" : "sms"} className="select !w-auto">
+                    <select name="channel" aria-label="Channel" defaultValue={active?.channel === "messenger" && contact.custom?.messenger_psid ? "messenger" : active?.channel === "instagram" && contact.custom?.instagram_id ? "instagram" : active?.channel === "whatsapp" ? "whatsapp" : active?.channel === "email" ? "email" : "sms"} className="select !w-auto">
                       <option value="sms">SMS</option>
                       <option value="email">Email (Resend)</option>
                       {conn && <option value="outlook">Email (Outlook: {conn.account_email})</option>}

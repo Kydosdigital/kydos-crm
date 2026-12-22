@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 import { requireWorkspace, requireStaff, requireAdmin } from "@/lib/workspace";
+import { ownsMetaConnection } from "@/lib/meta-connection";
 import { sendEmail, sendSms, toE164 } from "@/lib/messaging";
 import { sendFromOutlook } from "@/lib/outlook";
 import { sendFromGmail } from "@/lib/google-workspace";
@@ -246,7 +247,17 @@ export async function sendMessage(fd: FormData) {
   }
   else if (channel === "outlook") await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "email") await sendEmail(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
-  else if (channel === "messenger" || channel === "instagram") await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
+  else if (channel === "messenger" || channel === "instagram" || (channel === "whatsapp" && ownsMetaConnection(ws.id) && process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID)) {
+    const result = channel === "whatsapp"
+      ? await (await import("@/lib/whatsapp")).sendWhatsAppText(ws, c, body)
+      : await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
+    if (!result.ok) {
+      const location = fd.get("return_to_inbox") === "yes"
+        ? "/inbox?c=" + encodeURIComponent(id) + "&error="
+        : "/contacts/" + encodeURIComponent(id) + "?error=";
+      redirect(location + encodeURIComponent(result.error));
+    }
+  }
   else await sendSms(ws, c, body, channel);
   await logActivity(ws.id, "user", `sent ${channel}`, "contact", id);
   revalidatePath(`/contacts/${id}`);
@@ -1025,7 +1036,7 @@ export async function setLostReason(fd: FormData) {
 
 // ───────── WhatsApp templates ─────────
 export async function submitWaTemplate(fd: FormData) {
-  await requireAdmin();
+  const { ws } = await requireAdmin();
   const { createWaTemplate } = await import("@/lib/whatsappTemplates");
   const name = String(fd.get("name") ?? "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   const body = String(fd.get("body") ?? "").trim();
@@ -1033,16 +1044,16 @@ export async function submitWaTemplate(fd: FormData) {
   const vars = new Set(body.match(/\{\{\d+\}\}/g) ?? []).size;
   const examples = String(fd.get("examples") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (vars > examples.length) redirect("/whatsapp?error=" + encodeURIComponent(`Give ${vars} example value${vars === 1 ? "" : "s"}, comma separated. Meta needs them to review the template.`));
-  const r = await createWaTemplate({ name, category: fd.get("category") === "MARKETING" ? "MARKETING" : "UTILITY", language: String(fd.get("language") || "en_GB"), body, footer: s(fd, "footer") ?? undefined, examples });
+  const r = await createWaTemplate(ws.id, { name, category: fd.get("category") === "MARKETING" ? "MARKETING" : "UTILITY", language: String(fd.get("language") || "en_GB"), body, footer: s(fd, "footer") ?? undefined, examples });
   if (!r.ok) redirect("/whatsapp?error=" + encodeURIComponent(r.error));
   revalidatePath("/whatsapp");
   redirect("/whatsapp?msg=" + encodeURIComponent("Submitted to Meta. Approval usually takes minutes to a day."));
 }
 
 export async function removeWaTemplate(fd: FormData) {
-  await requireAdmin();
+  const { ws } = await requireAdmin();
   const { deleteWaTemplate } = await import("@/lib/whatsappTemplates");
-  const r = await deleteWaTemplate(String(fd.get("name")));
+  const r = await deleteWaTemplate(ws.id, String(fd.get("name")));
   if (!r.ok) redirect("/whatsapp?error=" + encodeURIComponent(r.error));
   revalidatePath("/whatsapp");
   redirect("/whatsapp?msg=" + encodeURIComponent("Template deleted."));

@@ -1,15 +1,17 @@
 // Manage WhatsApp message templates on the WhatsApp Business Account through the Meta Graph API.
+import { ownsMetaConnection } from "./meta-connection";
+
 const GRAPH = "https://graph.facebook.com/v23.0";
 
 export type WaTemplate = { id: string; name: string; status: string; category: string; language: string; body: string; footer: string | null; reason: string | null };
 
-export function waConfigured() {
-  return !!process.env.WHATSAPP_TOKEN && !!process.env.WHATSAPP_WABA_ID;
+function waConfigured(workspaceId: string) {
+  return ownsMetaConnection(workspaceId) && !!process.env.WHATSAPP_TOKEN && !!process.env.WHATSAPP_WABA_ID;
 }
 
-export async function listWaTemplates(): Promise<{ ok: true; items: WaTemplate[] } | { ok: false; error: string }> {
-  if (!waConfigured()) return { ok: false, error: "Add WHATSAPP_TOKEN and WHATSAPP_WABA_ID (your WhatsApp Business Account ID) in Vercel to manage templates here." };
-  const r = await fetch(`${GRAPH}/${process.env.WHATSAPP_WABA_ID}/message_templates?limit=100&fields=id,name,status,category,language,components,rejected_reason&access_token=${process.env.WHATSAPP_TOKEN}`, { cache: "no-store" });
+export async function listWaTemplates(workspaceId: string): Promise<{ ok: true; items: WaTemplate[] } | { ok: false; error: string }> {
+  if (!waConfigured(workspaceId)) return { ok: false, error: "WhatsApp Business is not connected to this workspace." };
+  const r = await fetch(`${GRAPH}/${process.env.WHATSAPP_WABA_ID}/message_templates?limit=100&fields=id,name,status,category,language,components,rejected_reason`, { cache: "no-store", headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } });
   const j = await r.json();
   if (!r.ok) return { ok: false, error: j?.error?.message ?? `Meta ${r.status}` };
   const items = (j.data ?? []).map((t: { id: string; name: string; status: string; category: string; language: string; rejected_reason?: string; components?: { type: string; text?: string }[] }) => ({
@@ -21,8 +23,8 @@ export async function listWaTemplates(): Promise<{ ok: true; items: WaTemplate[]
   return { ok: true, items };
 }
 
-export async function createWaTemplate(input: { name: string; category: "UTILITY" | "MARKETING"; language: string; body: string; footer?: string; examples: string[] }) {
-  if (!waConfigured()) return { ok: false as const, error: "WhatsApp is not configured." };
+export async function createWaTemplate(workspaceId: string, input: { name: string; category: "UTILITY" | "MARKETING"; language: string; body: string; footer?: string; examples: string[] }) {
+  if (!waConfigured(workspaceId)) return { ok: false as const, error: "WhatsApp Business is not connected to this workspace." };
   const vars = new Set(input.body.match(/\{\{\d+\}\}/g) ?? []).size;
   const components: Record<string, unknown>[] = [{ type: "BODY", text: input.body, ...(vars ? { example: { body_text: [input.examples.slice(0, vars)] } } : {}) }];
   if (input.footer) components.push({ type: "FOOTER", text: input.footer });
@@ -36,8 +38,8 @@ export async function createWaTemplate(input: { name: string; category: "UTILITY
   return { ok: true as const };
 }
 
-export async function deleteWaTemplate(name: string) {
-  if (!waConfigured()) return { ok: false as const, error: "WhatsApp is not configured." };
+export async function deleteWaTemplate(workspaceId: string, name: string) {
+  if (!waConfigured(workspaceId)) return { ok: false as const, error: "WhatsApp Business is not connected to this workspace." };
   const r = await fetch(`${GRAPH}/${process.env.WHATSAPP_WABA_ID}/message_templates?name=${encodeURIComponent(name)}`, { method: "DELETE", headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } });
   const j = await r.json();
   if (!r.ok) return { ok: false as const, error: j?.error?.message ?? `Meta ${r.status}` };
