@@ -153,3 +153,26 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0054_marketing_campaign_approval.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_approval_assert.sql
+      - name: Shared marketing sending quotas and concurrent reservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0055_marketing_dispatch_quotas.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_quota_assert.sql
+          args1="'10000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000011','email','quota-test@example.invalid',false"
+          args2="'10000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000012','email','quota-test@example.invalid',false"
+          PGAPPNAME=quota-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "begin; set local role service_role; select reserve_marketing_dispatch($args1); select pg_sleep(6); commit;" > /tmp/quota-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='quota-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select reserve_marketing_dispatch($args2);")
+          test "$second" = rate_limited_daily
+          wait "$first"
+          grep -qx allowed /tmp/quota-one.txt
+          echo MARKETING_CONCURRENT_QUOTA_PASS

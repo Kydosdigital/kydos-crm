@@ -1166,3 +1166,13 @@ export async function updateMarketingContactProtection(fd:FormData){
  if(error||data!==true)redirect(`/contacts/${id}?error=Marketing%20protection%20could%20not%20be%20saved`);
  revalidatePath(`/contacts/${id}`);redirect(`/contacts/${id}?msg=Marketing%20protection%20saved`);
 }
+
+
+export async function saveMarketingRateLimit(fd:FormData){
+ const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ const channel=String(fd.get("channel")??""),h=String(fd.get("hourly")??""),d=String(fd.get("daily")??"");
+ if(userError||!user.user||!/^\d{1,5}$/.test(h)||!/^\d{1,5}$/.test(d))redirect("/marketing-protection?error=Enter%20valid%20whole-number%20sending%20limits");
+ const {data,error}=await supabaseAdmin().rpc("set_marketing_rate_limit",{p_workspace:ws.id,p_channel:channel,p_hour:Number(h),p_day:Number(d),p_actor:user.user.id});
+ if(error||data!==true)redirect("/marketing-protection?error=Limits%20could%20not%20be%20saved");
+ redirect("/marketing-protection");
+}

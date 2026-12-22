@@ -80,7 +80,7 @@ export async function sendDraft(wsRow: Ws, draftId: string, options?: {auto?: bo
     } else if (d.channel==="whatsapp") {attempted=true;res=await sendWhatsAppText(wsRow,c,d.body,"live");}
     else if (d.channel==="sms") {attempted=true;res=await sendSms(wsRow,c,d.body,"sms","live");}
     else throw new Error("Unsupported channel");
-    outcome=res.ok?"sent":"unknown";
+    outcome=res.ok?"sent":["blocked","rate_limited","rate_limited_daily","Error: rate_limited","Error: rate_limited_daily"].includes(res.error??"")?"failed":"unknown";
   } catch { outcome=attempted?"unknown":"failed"; }
   const final=await db.rpc("finish_agent_draft",{p_workspace:wsRow.id,p_draft:draftId,p_token:d.dispatch_token,p_result:outcome});
   if (final.error || final.data!==true) return {ok:false as const,error:"Delivery outcome not recorded; verify before creating a replacement."};

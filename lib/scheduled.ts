@@ -28,12 +28,15 @@ export async function processScheduledSends() {
       }
       const selection=await audience(ws.id,{tag:s.tag,listId:s.list_id},ch);
       if (!selection.total || selection.total>CAP[ch]) throw new Error("Audience is empty or exceeds the safe legacy limit.");
+      let quotaReached=false;
       for (const c of selection.people) {
         attempted=true;
-        if ((await deliver(ws,c,{channel:ch,subject:s.subject,body:s.body,wa_template:s.wa_template,wa_lang:s.wa_lang})).ok) sent++;
+        const result=await deliver(ws,c,{channel:ch,subject:s.subject,body:s.body,wa_template:s.wa_template,wa_lang:s.wa_lang});
+        if(result.ok)sent++;
+        else if(["rate_limited","rate_limited_daily"].includes(result.error)){quotaReached=true;break;}
       }
       const all=sent===selection.total;
-      const {error:finalError}=await db.from("scheduled_sends").update({status:all?"sent":"failed",sent_count:sent,last_error:all?null:"Some provider outcomes failed or are unknown; review before resending."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
+      const {error:finalError}=await db.from("scheduled_sends").update({status:all?"sent":"failed",sent_count:sent,last_error:all?null:quotaReached?"Sending limit reached. Remaining recipients were not sent. Review accepted recipients before recreating a campaign.":"Some provider outcomes failed or are unknown; review before resending."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
       if (finalError) throw new Error("Campaign outcome could not be recorded.");
       await logActivity(ws.id,"scheduler",all?"scheduled broadcast accepted":"scheduled broadcast requires review","broadcast",s.id,`${sent} of ${selection.total} accepted`);
     } catch {

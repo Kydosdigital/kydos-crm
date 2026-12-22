@@ -21,6 +21,7 @@ function setup(options={}) {
       if (name==="prepare_due_pilot_email_campaign") return good("batch");
       if (name==="claim_pilot_email_recipient") { if(claimed)return good([]);claimed=true;return good([claim]); }
       if (name==="preflight_pilot_email_recipient") return good(options.preflight??"ready");
+      if(name==="defer_pilot_email_recipient")return good(true);
       if (name==="finish_pilot_email_recipient") return options.finishError?{data:null,error:{message:"unavailable"}}:good(true);
       throw Error("unexpected RPC");
     },
@@ -51,3 +52,5 @@ test("missing message audit record fails before a recognised send",async()=>{con
 test("smart-list submission uses the tenant-scoped list RPC",async()=>{const h=setup();await h.enqueueEmailPilot(ws,{key:ws,listId:other,subject:"subject",body:"body",dueAt:null});assert.equal(h.calls[0].name,"enqueue_pilot_email_list_campaign");assert.equal(h.calls[0].args.p_list,other);assert.equal(h.calls[0].args.p_workspace,ws);assert.equal(h.sends.length,0);});
 test("ambiguous audience or invalid list key cannot submit",async()=>{const h=setup();for(const request of [{tag:"t",listId:other},{listId:"bad"},{}]) await assert.rejects(h.enqueueEmailPilot(ws,{key:ws,subject:"subject",body:"body",dueAt:null,...request}),/exactly one/);assert.equal(h.calls.length,0);});
 test("list preview cannot run in another or paused workspace",async()=>{const h=setup();assert.equal(await h.previewEmailPilotList(ws,other),3);await assert.rejects(h.previewEmailPilotList(other,other));const paused=setup({disabled:true});await assert.rejects(paused.previewEmailPilotList(ws,other));assert.equal(paused.calls.length,0);});
+
+test("quota rejection defers known unsent claim instead of finalising or replaying",async()=>{const h=setup({result:{ok:false,error:"rate_limited_daily"}});await h.processEmailPilot();assert.equal(h.sends.length,1);assert.equal(finish(h),undefined);assert.equal(h.calls.find(x=>x.name==="defer_pilot_email_recipient").args.p_daily,true);});

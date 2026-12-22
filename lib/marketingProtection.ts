@@ -17,3 +17,10 @@ export async function eligibleMarketingContacts<T extends {id:string}>(workspace
  }
  return contacts.filter(c=>allowed.has(c.id));
 }
+export type MarketingReservation="allowed"|"blocked"|"duplicate"|"rate_limited"|"rate_limited_daily";
+export async function reserveMarketingDispatch(workspace:string,contact:string,message:string,channel:string,destination:string|null,mode:MarketingMode):Promise<MarketingReservation>{
+ if(!destination||!message)return "blocked";
+ const {data,error}=await supabaseAdmin().rpc("reserve_marketing_dispatch",{p_workspace:workspace,p_contact:contact,p_message:message,p_channel:channel,p_destination:destination,p_test_only:mode==="test"});
+ if(error||!["allowed","blocked","duplicate","rate_limited","rate_limited_daily"].includes(data))throw new Error("Marketing reservation unavailable");
+ return data as MarketingReservation;
+}

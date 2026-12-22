@@ -87,6 +87,11 @@ export async function processEmailPilot(limit = 5) {
         // provider receipt permits the recipient to be marked sent.
         providerAttempted = true;
         const sent = await sendEmail(ws,recipient,render(batch.dispatch_subject,recipient),render(batch.dispatch_body,recipient), {requireReceipt:true,marketingMode:"live"});
+        if(!sent.ok&&["rate_limited","rate_limited_daily"].includes(sent.error)){
+          const {data:deferred}=checked(await db.rpc("defer_pilot_email_recipient",{p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token,p_daily:sent.error==="rate_limited_daily"}));
+          if(deferred!==true)throw new Error("Quota deferral claim lost");
+          break;
+        }
         if (sent.ok && sent.providerId) { outcome="sent";providerId=sent.providerId; }
         else if (!sent.ok && sent.error === "blocked") outcome="excluded";
         else if (!sent.ok && ["no sender","message record unavailable"].includes(sent.error)) outcome="failed";

@@ -3,7 +3,7 @@ import { Resend } from "resend";
 import { createHmac, timingSafeEqual } from "crypto";
 import { supabaseAdmin } from "./supabase/admin";
 import { trackHtml } from "./tracking";
-import {marketingDispatchAllowed,type MarketingMode} from "./marketingProtection";
+import {reserveMarketingDispatch,type MarketingMode} from "./marketingProtection";
 import {actionSlugs,expandActionLinks} from "./marketingActionLinks";
 import { brandEmail, brandText } from "./emailBrand";
 
@@ -94,9 +94,13 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
       renderedBody=expandActionLinks(body,row.id,(links??[]).filter(x=>!x.expires_at||Date.parse(x.expires_at)>Date.now()),appUrl());
     }
     const html = brandEmail(ws, renderedBody, { unsubscribeUrl: unsub, preheader: body.replace(/\s+/g, " ").slice(0, 110) });
-    if(options?.marketingMode && !await marketingDispatchAllowed(ws.id,c.id,"email",c.email,options.marketingMode)){
-      if(row)await db.from("messages").update({status:"failed",error:"Marketing protection blocked dispatch"}).eq("workspace_id",ws.id).eq("id",row.id);
-      return {ok:false as const,error:"blocked"};
+    if(options?.marketingMode){
+      if(!row)return {ok:false as const,error:"message record unavailable"};
+      const permit=await reserveMarketingDispatch(ws.id,c.id,row.id,"email",c.email,options.marketingMode);
+      if(permit!=="allowed"){
+        await db.from("messages").update({status:"failed",error:`Marketing dispatch ${permit}; provider not called`}).eq("workspace_id",ws.id).eq("id",row.id);
+        return {ok:false as const,error:permit};
+      }
     }
     const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
       from: ws.email_from,
@@ -128,8 +132,15 @@ export async function sendSms(ws: Workspace, c: Contact, body: string, channel: 
     await log({ ...base, status: "failed", error: `Workspace has no ${channel} sender set` });
     return { ok: false as const, error: "no sender" };
   }
+  let record:string|undefined;
+  const db=supabaseAdmin();
   try {
-    if(marketingMode&&!await marketingDispatchAllowed(ws.id,c.id,channel,c.phone,marketingMode))return {ok:false as const,error:"blocked"};
+    if(marketingMode){
+      const {data:row,error}=await db.from("messages").insert({...base,status:"queued"}).select("id").single();
+      if(error||!row)return {ok:false as const,error:"message record unavailable"};record=row.id;
+      const permit=await reserveMarketingDispatch(ws.id,c.id,row.id,channel,c.phone,marketingMode);
+      if(permit!=="allowed"){await db.from("messages").update({status:"failed",error:`Marketing dispatch ${permit}; provider not called`}).eq("workspace_id",ws.id).eq("id",row.id);return {ok:false as const,error:permit};}
+    }
     const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
     const isService = from.startsWith("MG");
     const to = channel === "whatsapp" ? `whatsapp:${c.phone}` : c.phone;
@@ -139,10 +150,11 @@ export async function sendSms(ws: Workspace, c: Contact, body: string, channel: 
       ...(isService ? { messagingServiceSid: from } : { from }),
       statusCallback: `${appUrl()}/api/webhooks/twilio?type=status`,
     });
-    await log({ ...base, status: "sent", provider_id: msg.sid, segments: Number(msg.numSegments ?? 1) });
+    if(record){const {error}=await db.from("messages").update({status:"sent",provider_id:msg.sid,segments:Number(msg.numSegments??1)}).eq("workspace_id",ws.id).eq("id",record);if(error)throw new Error("Provider receipt could not be saved");}
+    else await log({ ...base, status: "sent", provider_id: msg.sid, segments: Number(msg.numSegments ?? 1) });
     return { ok: true as const };
   } catch (e) {
-    await log({ ...base, status: "failed", error: String(e) });
+    if(record)await db.from("messages").update({status:"failed",error:String(e)}).eq("workspace_id",ws.id).eq("id",record);else await log({ ...base, status: "failed", error: String(e) });
     return { ok: false as const, error: String(e) };
   }
 }

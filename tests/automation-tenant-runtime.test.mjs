@@ -213,3 +213,5 @@ test("reply and booking exit waiting runs before new trigger enrolments",async()
 
 test("marketing suppression stops workflow before any provider or CRM action",async()=>{const h=setup({protectionResult:good(false)});await h.processDueRuns();assert.equal(h.sends.length,0);assert.equal(h.queries.find(q=>q.table==="automation_runs"&&q.op==="update").value.status,"stopped");});
 test("test-only workflow requests test mode at the database and provider",async()=>{const h=setup({automations:good({id:"auto-a",active:true,trigger_config:{test_only:true}})});await h.processDueRuns();assert.equal(h.rpcCalls.find(x=>x.name==="marketing_workflow_allowed").params.p_test_only,true);assert.equal(h.sends[0][4].marketingMode,"test");});
+
+test("quota rejection defers the same workflow step and does not mark it failed",async()=>{const h=setup({}, {ok:false,error:"rate_limited"});await h.processDueRuns();const write=h.queries.find(q=>q.table==="automation_runs"&&q.op==="update");assert.equal(write.value.status,undefined);assert.equal(write.value.step_position,undefined);assert.ok(Date.parse(write.value.next_run_at)>Date.now()+3500000);});

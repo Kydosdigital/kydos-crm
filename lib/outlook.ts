@@ -1,4 +1,4 @@
-import {marketingDispatchAllowed,type MarketingMode} from "./marketingProtection";
+import {reserveMarketingDispatch,type MarketingMode} from "./marketingProtection";
 import { fireTrigger } from "./automation";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 import { linkify, trackHtml } from "./tracking";
@@ -94,7 +94,7 @@ export async function sendFromOutlook(
     msgId = row?.id;
     const plain = linkify(body).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
     const html = msgId ? trackHtml(plain, msgId) : plain;
-    if(marketingMode&&(!msgId||!await marketingDispatchAllowed(ws.id,c.id,"email",c.email,marketingMode)))throw new Error("Marketing protection blocked dispatch");
+    if(marketingMode){if(!msgId)throw new Error("Message audit record unavailable");const permit=await reserveMarketingDispatch(ws.id,c.id,msgId,"email",c.email,marketingMode);if(permit!=="allowed")throw new Error(permit);}
     const r = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
       method: "POST",
       headers: { Authorization: `Bearer ${a.token}`, "Content-Type": "application/json" },

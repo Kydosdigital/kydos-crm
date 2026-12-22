@@ -108,6 +108,10 @@ export async function processDueRuns(limit = 50) {
     try {
       await advance(run);
     } catch (error) {
+      if(error instanceof MarketingQuotaDeferred){
+        try{await releaseClaim(run,{next_run_at:new Date(Date.now()+error.hours*3600000).toISOString(),last_error:"Deferred by marketing sending limit"});processed++;}catch{console.error("Quota deferral claim lost",run.id);}
+        continue;
+      }
       // Failure must be fenced too. A stale worker cannot overwrite quarantine.
       try {
         await releaseClaim(run, { status: "failed", last_error: String(error).slice(0, 2000) });
@@ -143,9 +147,12 @@ async function assertClaim(run: Run) {
   if (!data) throw new Error("Automation claim no longer owned.");
 }
 
+class MarketingQuotaDeferred extends Error {hours:number;constructor(hours:number){super("Marketing sending limit reached");this.hours=hours;}}
+
 // Explicitly blocked recipients are intentional skips, not delivered messages.
 function requireAccepted(result: { ok: boolean; error?: string }, channel: string) {
   if (result?.ok === true) return;
+  if(result?.error==="rate_limited"||result?.error==="rate_limited_daily")throw new MarketingQuotaDeferred(result.error==="rate_limited_daily"?24:1);
   if (["blocked", "Error: Contact opted out", "Error: No phone number"].includes(result?.error ?? "")) return;
   throw new Error(`${channel} send failed; inspect the message record before retrying.`);
 }

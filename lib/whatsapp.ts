@@ -1,4 +1,4 @@
-import {marketingDispatchAllowed,type MarketingMode} from "./marketingProtection";
+import {reserveMarketingDispatch,type MarketingMode} from "./marketingProtection";
 import { supabaseAdmin } from "./supabase/admin";
 import { templateComponents, validTemplateIdentity, withinWhatsAppWindow } from "./whatsappPolicy";
 
@@ -27,9 +27,8 @@ async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<
     const {data:row,error:recordError}=await db.from("messages").insert({workspace_id:ws.id,contact_id:c.id,channel:"whatsapp",direction:"out",...base,status:"queued",...(attribution?{automation_run_id:attribution.runId,automation_step_position:attribution.stepPosition}:{})}).select("id").single();
     if(recordError||!row) throw new Error("Message audit record unavailable");
     record=row.id;
-    if(marketingMode&&!await marketingDispatchAllowed(ws.id,c.id,"whatsapp",current.phone,marketingMode)){
-      await db.from("messages").update({status:"failed",error:"Marketing protection blocked dispatch"}).eq("workspace_id",ws.id).eq("id",record);
-      return {ok:false as const,error:"blocked"};
+    if(marketingMode){const permit=await reserveMarketingDispatch(ws.id,c.id,row.id,"whatsapp",current.phone,marketingMode);
+      if(permit!=="allowed"){await db.from("messages").update({status:"failed",error:`Marketing dispatch ${permit}; provider not called`}).eq("workspace_id",ws.id).eq("id",record);return {ok:false as const,error:permit};}
     }
     const r = await fetch(`${GRAPH}/${phoneId}/messages`, {
       method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
