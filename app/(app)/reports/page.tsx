@@ -1,8 +1,12 @@
 import { requireWorkspace } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { PoundSterling, CalendarCheck, Clock, Trophy, UserPlus, UserX } from "lucide-react";
-import { Badge, Card, CardTitle, Meter, Page, PageHeader, Segmented, Stat, TableCard } from "@/components/ui";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { PoundSterling, CalendarCheck, Clock, FileSpreadsheet, Trophy, UserPlus, UserX } from "lucide-react";
+import { Alert, Badge, Card, CardTitle, Meter, Page, PageHeader, Segmented, Stat, TableCard } from "@/components/ui";
+import { createReportSheet, googlePickerConfig, googleSheetsConnected, type ReportTab, sheetsAccessToken } from "@/lib/google-sheets";
+import { googleWorkspaceSession } from "@/lib/google-workspace-session";
 
 const ago = (d: number) => new Date(Date.now() - d * 864e5).toISOString();
 const gbp = (n: number) => `£${Math.round(n).toLocaleString("en-GB")}`;
@@ -15,12 +19,13 @@ const median = (values: number[]): number | null => {
 const mins = (m: number | null) => (m === null ? "n/a" : m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${(m / 60).toFixed(1)} h` : `${(m / 1440).toFixed(1)} days`);
 const Bar = ({ v, max }: { v: number; max: number }) => <Meter value={v} max={max} />;
 
-export default async function Reports({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
+export default async function Reports({ searchParams }: { searchParams: Promise<{ days?: string; sheets?: string }> }) {
   const { ws } = await requireWorkspace();
-  const days = Math.min(365, Math.max(7, Number((await searchParams).days) || 30));
+  const params = await searchParams;
+  const days = Math.min(365, Math.max(7, Math.trunc(Number(params.days) || 30)));
   const db = await supabaseServer();
   const since = ago(days);
-  const [{ data: contactsBoth }, { data: opps }, { data: stages }, { data: bookings }, { data: firstOut }, { data: allContacts }, { data: paidInv }] = await Promise.all([
+  const reports = await Promise.all([
     db.from("contacts").select("id,source,tags,created_at").eq("workspace_id", ws.id).gte("created_at", ago(days * 2)).limit(20000),
     db.from("opportunities").select("id,value,status,stage_id,created_at,closed_at,contact_id,lost_reason").eq("workspace_id", ws.id).limit(10000),
     db.from("stages").select("id,name,position").eq("workspace_id", ws.id).order("position"),
@@ -29,6 +34,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
     db.from("contacts").select("id,source,utm_source,utm_medium,fbclid,gclid").eq("workspace_id", ws.id).limit(20000),
     db.from("invoices").select("contact_id,amount_gbp").eq("workspace_id", ws.id).eq("kind", "invoice").eq("status", "paid").gte("paid_at", since).limit(10000),
   ]);
+  const [{ data: contactsBoth }, { data: opps }, { data: stages }, { data: bookings }, { data: firstOut }, { data: allContacts }, { data: paidInv }] = reports;
 
   // Per-person performance: contacts owned, open tasks, and deals on the contacts they own.
   const [{ data: members }, { data: owned }, { data: openTasks }] = await Promise.all([
@@ -105,7 +111,8 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const perDay = new Map<string, number>();
   for (const c of contacts) { const k = c.created_at.slice(0, 10); perDay.set(k, (perDay.get(k) ?? 0) + 1); }
   const reportNow = new Date();
-  const series = Array.from({ length: days }, (_, i) => perDay.get(new Date(reportNow.getTime() - (days - 1 - i) * 864e5).toISOString().slice(0, 10)) ?? 0);
+  const dates = Array.from({ length: days }, (_, i) => new Date(reportNow.getTime() - (days - 1 - i) * 864e5).toISOString().slice(0, 10));
+  const series = dates.map((date) => perDay.get(date) ?? 0);
   const maxDay = Math.max(1, ...series);
   const pts = series.map((v, i) => `${(i / Math.max(1, series.length - 1)) * 600},${70 - (v / maxDay) * 60}`).join(" ");
 
@@ -129,13 +136,54 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
 
   const kpis = [["New leads", String((contacts ?? []).length), UserPlus, delta(contacts.length, prevContacts.length)], ["Median time to first message", mins(median(waits)), Clock, delta(median(waits), median(prevWaits), true)], ["Never contacted", String(never), UserX, delta(never, prevNever, true)], ["Win rate", winRate === null ? "n/a" : `${winRate}%`, Trophy, undefined]] as const;
 
+  const workspaceId = ws.id;
+  const session = googlePickerConfig() ? await googleWorkspaceSession() : null;
+  const exporterId = session?.ok && session.workspaceId === workspaceId ? session.userId : null;
+  const connected = exporterId ? await googleSheetsConnected(workspaceId, exporterId).catch(() => false) : false;
+  const exportReady = connected && reports.every(({ error }) => !error);
+  const exportTitle = `${ws.name} CRM report · ${days} days · ${reportNow.toISOString().slice(0, 10)}`;
+  const reportTabs: ReportTab[] = exportReady ? [
+    { title: "Summary", rows: [["Metric", "Value"], ["Period starts (UTC)", since], ["Export as of (UTC)", reportNow.toISOString()],
+      ["New leads", contacts.length], ["Median minutes to first message", median(waits) ?? "n/a"], ["Never contacted", never],
+      ["Win rate (%)", winRate ?? "n/a"], ["Open deals", open.length], ["Open pipeline (GBP)", open.reduce((total, deal) => total + Number(deal.value), 0)],
+      ["Bookings attended", att], ["Bookings marked no-show", ns]] },
+    { title: "Daily leads", rows: [["Date (UTC)", "Leads"], ...dates.map((date, index) => [date, series[index]])] },
+    { title: "Lead sources", rows: [["Source", "Leads", "Booked", "Won"], ...sources.map(([source, counts]) => [source, counts.leads, counts.booked, counts.won])] },
+    { title: "Revenue by source", rows: [["Source", "Won deals", "Won revenue (GBP)", "Paid invoices (GBP)", "Total (GBP)"],
+      ...revenue.map((row) => [row.k, row.deals, row.won, row.paid, row.total])] },
+    { title: "Open pipeline", rows: [["Stage", "Open deals", "Value (GBP)"], ...stageRows.map((row) => [row.name, row.n, row.v])] },
+    { title: "Won revenue by month", rows: [["Month", "Won revenue (GBP)"], ...months] },
+    { title: "Lost deal reasons", rows: [["Reason", "Deals"], ...lostRows] },
+    { title: "Weekly bookings", rows: [["Week starting (MM-DD)", "Bookings"], ...wk] },
+  ] : [];
+
+  async function exportReport() {
+    "use server";
+    const current = await googleWorkspaceSession();
+    if (!current.ok) redirect(current.redirect);
+    if (current.workspaceId !== workspaceId || current.userId !== exporterId || !reportTabs.length) redirect("/reports");
+    let url: string;
+    try {
+      const token = await sheetsAccessToken(workspaceId, current.userId);
+      url = await createReportSheet(token, exportTitle, reportTabs);
+    } catch {
+      redirect(`/reports?days=${days}&sheets=failed`);
+    }
+    redirect(url);
+  }
+
   return (
     <Page>
       <PageHeader
         title="Reports"
         description={<>{ws.name}. Leads and replies for the last {days} days. See Analytics for email and WhatsApp engagement.</>}
-        actions={<Segmented label="Date range" items={[30, 90, 365].map((d) => ({ href: `/reports?days=${d}`, label: `${d}d`, active: d === days }))} />}
+        actions={<>
+          <Segmented label="Date range" items={[30, 90, 365].map((d) => ({ href: `/reports?days=${d}`, label: `${d}d`, active: d === days }))} />
+          {exportReady && <form action={exportReport}><button className="btn" type="submit"><FileSpreadsheet aria-hidden />Export to Google Sheets</button></form>}
+          {exporterId && !connected && <Link href="/contacts/import/sheets" className="btn"><FileSpreadsheet aria-hidden />Connect Google Sheets</Link>}
+        </>}
       />
+      {params.sheets === "failed" && <Alert tone="danger">The export could not be confirmed. Check Google Drive for the report, or reconnect Google Sheets and try again.</Alert>}
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
         {kpis.map(([l, v, icon, hint]) => <Stat key={l} label={l} value={v} icon={icon} hint={hint} tone={l === "Never contacted" && never > 0 ? "warning" : "brand"} />)}

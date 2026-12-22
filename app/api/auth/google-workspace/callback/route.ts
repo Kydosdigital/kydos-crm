@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { googleWorkspaceSession } from "@/lib/google-workspace-session";
 import {
-  encryptGoogleToken, googleToken, googleWorkspaceConfig, grantedGoogleScopes, requestGoogle,
+  encryptGoogleToken, googleToken, googleWorkspaceConfig, grantedGoogleScopes, requestGoogle, GOOGLE_SHEETS_SCOPES,
 } from "@/lib/google-workspace-oauth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
@@ -18,12 +18,14 @@ export async function GET(request: NextRequest) {
     });
     return response;
   }
-  const settings = (status: string) => finish("/settings?google=" + status + "#google-workspace");
+  let flow: { state?: string; verifier?: string; userId?: string; workspaceId?: string; sheets?: boolean } | undefined;
+  const settings = (status: string) => finish(flow?.sheets === true
+    ? "/contacts/import/sheets?google=" + status
+    : "/settings?google=" + status + "#google-workspace");
   if (!config || url.origin !== config.origin) return settings("unavailable");
   const pending = request.cookies.get(config.cookieName)?.value;
   const state = url.searchParams.get("state");
   if (!pending || !state) return settings("expired");
-  let flow: { state?: string; verifier?: string; userId?: string; workspaceId?: string };
   try {
     flow = JSON.parse(pending);
   } catch {
@@ -41,6 +43,18 @@ export async function GET(request: NextRequest) {
     const token = await googleToken(config, {
       grant_type: "authorization_code", code, code_verifier: flow.verifier, redirect_uri: config.redirectUri,
     });
+    if (flow.sheets === true) {
+      if (!process.env.GOOGLE_PICKER_API_KEY || token.scope?.trim() !== GOOGLE_SHEETS_SCOPES[0]) {
+        return settings("permissions");
+      }
+      if (!token.access_token || !token.refresh_token) return settings("unavailable");
+      const { error } = await supabaseAdmin().from("google_sheets_connections").upsert({
+        workspace_id: session.workspaceId,
+        user_id: session.userId,
+        refresh_token_enc: encryptGoogleToken(config.key, `${session.workspaceId}:${session.userId}:sheets`, token.refresh_token),
+      }, { onConflict: "workspace_id,user_id" });
+      return settings(error ? "unavailable" : "connected");
+    }
     if (!grantedGoogleScopes(token.scope)) return settings("permissions");
     if (!token.access_token || !token.refresh_token) return settings("unavailable");
     const profile = await requestGoogle<{ emailAddress?: string }>(
