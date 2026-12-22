@@ -6,11 +6,13 @@ import { Building2, CalendarCheck, CheckCircle2, Circle, History, KanbanSquare, 
 import { Alert, Avatar, Badge, CardTitle, ChannelIcon, EmptyState, Field, Page, StatusBadge, channelLabel, dateTime, humanise, personName } from "@/components/ui";
 import { Modal } from "@/components/ui/modal";
 import { ScrollEnd } from "@/components/ui/scroll-end";
+import { googleConnectionStatus } from "@/lib/google-workspace";
 
 export default async function ContactPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; t?: string; s?: string; msg?: string }> }) {
   const { id } = await params;
   const { error, t: tplId, s: snipId, msg } = await searchParams;
   const { ws } = await requireWorkspace();
+  const isStaff = await currentRole(ws.id) !== "client";
   const db = await supabaseServer();
   const [{ data: c }, { data: messages }, { data: notes }, { data: tasks }, { data: stages }, { data: templates }, { data: fields }, { data: bookings }, { data: snippets }, { data: calls }, { data: events }] = await Promise.all([
     db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).maybeSingle(),
@@ -36,9 +38,10 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
   ].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 80);
   const tpl = (templates ?? []).find((x) => x.id === tplId);
   const { data: conn } = await (await import("@/lib/supabase/admin")).supabaseAdmin().from("mail_connections").select("account_email").eq("workspace_id", ws.id).maybeSingle();
+  const { connection: google } = isStaff ? await googleConnectionStatus(ws.id) : { connection: null };
   if (!c) notFound();
   const role=await currentRole(ws.id);
-  if (role !== "client") await (await import("@/lib/supabase/admin")).supabaseAdmin().from("messages").update({ read_at: new Date().toISOString() }).eq("workspace_id", ws.id).eq("contact_id", id).eq("direction", "in").is("read_at", null);
+  if (isStaff) await (await import("@/lib/supabase/admin")).supabaseAdmin().from("messages").update({ read_at: new Date().toISOString() }).eq("workspace_id", ws.id).eq("contact_id", id).eq("direction", "in").is("read_at", null);
 
   const name = [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone;
   const openTasks = (tasks ?? []).filter((t) => !t.done).length;
@@ -143,6 +146,7 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
                   <option value="sms">SMS</option>
                   <option value="email">Email (Resend)</option>
                   {conn && <option value="outlook">Email (Outlook: {conn.account_email})</option>}
+                  {google && <option value="gmail">Email (Gmail: {google.account_email})</option>}
                   <option value="whatsapp">WhatsApp</option>
                   {(c.custom ?? {}).messenger_psid ? <option value="messenger">Facebook Messenger</option> : null}
                   {(c.custom ?? {}).instagram_id ? <option value="instagram">Instagram DM</option> : null}

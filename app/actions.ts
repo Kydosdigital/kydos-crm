@@ -7,6 +7,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { requireStaff, requireAdmin } from "@/lib/workspace";
 import { sendEmail, sendSms, toE164 } from "@/lib/messaging";
 import { sendFromOutlook } from "@/lib/outlook";
+import { sendFromGmail } from "@/lib/google-workspace";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { fireTrigger } from "@/lib/automation";
 import { sendMetaEvent } from "@/lib/capi";
@@ -239,7 +240,7 @@ export async function toggleTask(fd: FormData) {
 }
 
 // ───────── Messaging ─────────
-const CHANNELS = ["sms", "email", "whatsapp", "outlook", "messenger", "instagram"] as const;
+const CHANNELS = ["sms", "email", "whatsapp", "outlook", "gmail", "messenger", "instagram"] as const;
 export async function sendMessage(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
@@ -253,7 +254,25 @@ export async function sendMessage(fd: FormData) {
   const { data: c } = await db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).maybeSingle();
   if (!c) redirect("/contacts?error=" + encodeURIComponent("Contact not found"));
   let r: { ok: boolean; error?: string };
-  if (channel === "outlook") r = await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
+  if (channel === "gmail") {
+    const subject = s(fd, "subject") ?? `Message from ${ws.name}`;
+    const message = subject.length > 998 || body.length > 100_000
+      ? "length"
+      : await sendFromGmail(ws.id, c, subject, body);
+    if (message !== "sent") {
+      const errors = {
+        length: "Shorten the Gmail subject or message and try again.",
+        recipient: "This contact needs a valid email address and must be eligible for email.",
+        unavailable: "Gmail is unavailable. Check the workspace mailbox connection.",
+        rejected: "Gmail declined the send. Check the connected mailbox.",
+        unknown: "Gmail delivery could not be confirmed. Check Sent mail before trying again.",
+        unlogged: "Gmail accepted the message, but the CRM could not update its inbox record.",
+      };
+      redirect(`${back}error=` + encodeURIComponent(errors[message]));
+    }
+    r = { ok: true };
+  }
+  else if (channel === "outlook") r = await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "email") r = await sendEmail(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "messenger" || channel === "instagram") r = await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
   else r = await sendSms(ws, c, body, channel);

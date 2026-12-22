@@ -7,6 +7,7 @@ import { CornerUpLeft, ExternalLink, Inbox as InboxIcon, MessageSquare, Send } f
 import { Alert, Avatar, Badge, ChannelIcon, EmptyState, Page, PageHeader, channelLabel, dateTime, personName } from "@/components/ui";
 import { ScrollEnd } from "@/components/ui/scroll-end";
 import { RefreshOnce } from "@/components/ui/refresh-once";
+import { googleConnectionStatus } from "@/lib/google-workspace";
 
 type C = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: Record<string, string> | null };
 const label = (c: C) => [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone || "Unknown";
@@ -45,6 +46,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
     ? await db.from("messages").select("*").eq("workspace_id", ws.id).eq("contact_id", selected).order("created_at")
     : { data: [] as { id: string; channel: string; direction: string; subject: string | null; body: string; status: string; error: string | null; created_at: string }[] };
   const { data: conn } = await supabaseAdmin().from("mail_connections").select("account_email").eq("workspace_id", ws.id).maybeSingle();
+  const { connection: google } = await googleConnectionStatus(ws.id);
   const q = (extra: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
@@ -140,6 +142,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                       <option value="sms">SMS</option>
                       <option value="email">Email (Resend)</option>
                       {conn && <option value="outlook">Email (Outlook: {conn.account_email})</option>}
+                      {google && <option value="gmail">Email (Gmail: {google.account_email})</option>}
                       <option value="whatsapp">WhatsApp</option>
                       {contact.custom?.messenger_psid ? <option value="messenger">Facebook Messenger</option> : null}
                       {contact.custom?.instagram_id ? <option value="instagram">Instagram DM</option> : null}

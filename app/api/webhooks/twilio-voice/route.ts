@@ -5,6 +5,7 @@ import { fireTrigger } from "@/lib/automation";
 import { sendWhatsAppTemplate } from "@/lib/whatsapp";
 import { notifyOwner } from "@/lib/notify";
 import { logActivity } from "@/lib/log";
+import { escapeXml } from "@/lib/twiml";
 
 // Twilio number > Voice > "A call comes in" > Webhook (POST) > <app>/api/webhooks/twilio-voice
 // Rings workspaces.call_forward_number for 20 seconds; if unanswered, logs a missed call, tags the contact and sends a WhatsApp.
@@ -32,9 +33,9 @@ export async function POST(req: Request) {
 
   if (stage !== "done") {
     // First leg: ring the owner.
-    if (!ws.call_forward_number) return xml(`<Say voice="Polly.Amy" language="en-GB">Thanks for calling ${ws.name}. We will message you shortly.</Say>`.concat(""));
+    if (!ws.call_forward_number) return xml(`<Say voice="Polly.Amy" language="en-GB">Thanks for calling ${escapeXml(ws.name)}. We will message you shortly.</Say>`);
     await db.from("call_logs").upsert({ workspace_id: ws.id, direction: "in", from_number: params.From, to_number: params.To, status: "ringing", sid: params.CallSid, tracking_label: tn?.label ?? null }, { onConflict: "sid" });
-    return xml(`<Dial timeout="20" callerId="${callNumber}" action="${process.env.NEXT_PUBLIC_APP_URL}/api/webhooks/twilio-voice?stage=done"><Number>${ws.call_forward_number}</Number></Dial>`);
+    return xml(`<Dial timeout="20" callerId="${escapeXml(callNumber)}" action="${escapeXml(`${process.env.NEXT_PUBLIC_APP_URL}/api/webhooks/twilio-voice?stage=done`)}"><Number>${escapeXml(ws.call_forward_number)}</Number></Dial>`);
   }
 
   // Second leg: the dial result.

@@ -1,7 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { timingSafeEqual } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { render, sendEmail, toE164 } from "@/lib/messaging";
 import { sendFromOutlook } from "@/lib/outlook";
@@ -9,8 +8,10 @@ import { fireTrigger } from "@/lib/automation";
 import { buildReport } from "@/lib/report";
 import { analyse, loadEngagement, PLAYBOOK, STATE_LABEL } from "@/lib/engagement";
 import { sendDraft } from "@/lib/agent";
+import { mcpKeyMatches } from "@/lib/mcp-auth";
 
-// MCP endpoint for chatting with the CRM from Claude. Auth: ?key=<MCP_API_KEY> or "Authorization: Bearer <MCP_API_KEY>".
+// MCP endpoint for chatting with the CRM from Claude. Auth: "Authorization: Bearer <MCP_API_KEY>" (preferred),
+// or ?key=<MCP_API_KEY> unless MCP_URL_KEY=off. See lib/mcp-auth.ts.
 // The key unlocks the workspace whose slug is MCP_WORKSPACE_SLUG (default kydos-digital).
 export const maxDuration = 60;
 
@@ -63,7 +64,7 @@ function buildServer() {
     if (!cRes.data) return text({ contact: null, messages: [], notes: [], tasks: [], opportunities: [] });
     const [c, m, n, t, o] = await Promise.all([
       Promise.resolve(cRes),
-      db.from("messages").select("channel,direction,subject,body,status,created_at").eq("contact_id", contact_id).order("created_at", { ascending: false }).limit(15),
+      db.from("messages").select("channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).eq("contact_id", contact_id).eq("google_workspace_import", false).order("created_at", { ascending: false }).limit(15),
       db.from("notes").select("body,created_at").eq("contact_id", contact_id).order("created_at", { ascending: false }).limit(10),
       db.from("tasks").select("id,title,due_at,done").eq("contact_id", contact_id),
       db.from("opportunities").select("id,title,value,status,stage_id").eq("contact_id", contact_id),
@@ -156,7 +157,7 @@ function buildServer() {
 
   server.registerTool("recent_messages", { description: "Latest inbound and outbound messages across all contacts.", inputSchema: { limit: z.number().optional(), direction: z.enum(["in", "out"]).optional() } }, async ({ limit, direction }) => {
     const ws = await workspace();
-    let q = db.from("messages").select("contact_id,channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(limit ?? 20);
+    let q = db.from("messages").select("contact_id,channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).eq("google_workspace_import", false).order("created_at", { ascending: false }).limit(limit ?? 20);
     if (direction) q = q.eq("direction", direction);
     return text((await q).data ?? []);
   });
@@ -221,16 +222,8 @@ function buildServer() {
   return server;
 }
 
-function authorised(req: Request) {
-  const key = process.env.MCP_API_KEY;
-  if (!key) return false;
-  const given = new URL(req.url).searchParams.get("key") ?? (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  const a = Buffer.from(given), b = Buffer.from(key);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 async function handle(req: Request) {
-  if (!authorised(req)) return new Response("Unauthorized", { status: 401 });
+  if (!mcpKeyMatches(req)) return new Response("Unauthorized", { status: 401 });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await buildServer().connect(transport);
   return transport.handleRequest(req);
