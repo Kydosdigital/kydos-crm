@@ -1,0 +1,48 @@
+name: Preview end-to-end
+# Runs the Playwright suites against each successful Vercel preview deployment.
+# The signed-in staging journey only runs when the repository has these secrets:
+#   E2E_EMAIL, E2E_PASSWORD           a dedicated staff test account in the STAGING Supabase project
+#   VERCEL_AUTOMATION_BYPASS_SECRET   only if previews use Vercel Deployment Protection
+# Production deployments are never targeted. GitHub only runs this workflow once it is on the default branch.
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Preview or staging URL to test (never production)"
+        required: true
+permissions:
+  contents: read
+jobs:
+  preview-e2e:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       github.event.deployment.environment != 'Production' &&
+       github.event.deployment.environment != 'production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      E2E_BASE_URL: ${{ github.event.inputs.base_url || github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+      E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.deployment.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run end-to-end tests against the preview
+        run: npm run test:e2e
+      - name: Upload the Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-playwright-report
+          path: playwright-report
+          retention-days: 7
