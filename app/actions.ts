@@ -580,47 +580,30 @@ export async function deleteTemplate(fd: FormData) {
 }
 
 // ───────── CSV import ─────────
-export async function importContacts(fd: FormData) {
-  const { ws } = await requireStaff();
-  const file=fd.get("file");
-  if(!(file instanceof File)||file.size===0||file.size>5_000_000) redirect("/contacts/import?error="+encodeURIComponent("Choose a CSV file up to 5 MB."));
-  const {parseContactCsv,compileContactImport}=await import("@/lib/contactImport");
-  const db=supabaseAdmin();
-  let rows:string[][],plan:ReturnType<typeof compileContactImport>;
-  try{
-    rows=parseContactCsv(await file.text());
-    if(rows.length<2||rows.length>5001)throw new Error("Use 1 to 5,000 data rows per import.");
-    const {data:fields,error}=await db.from("custom_fields").select("key,label,type,options").eq("workspace_id",ws.id);
-    if(error)throw new Error("Could not load custom field definitions.");
-    plan=compileContactImport(rows.shift()!,fields??[]);
-  }catch(e){redirect("/contacts/import?error="+encodeURIComponent(e instanceof Error?e.message:"Invalid CSV."));}
-  const defaults={extraTag:s(fd,"extra_tag"),source:s(fd,"source"),consentSource:s(fd,"consent_note"),consentDate:s(fd,"consent_date"),emailConsent:fd.get("email_consent")==="on",whatsappConsent:fd.get("whatsapp_consent")==="on"};
-  let created=0,merged=0,skipped=0,failed=0;
-  for(const row of rows){
-    try{
-      const {rawPhone,...p}=plan(row,defaults);
-      const phone=toE164(rawPhone);
-      if(rawPhone&&(!phone||!/^\+[1-9]\d{7,14}$/.test(phone)))throw new Error("Invalid phone");
-      if(!p.email&&!phone){skipped++;continue;}
-      const query=(field:string,value:string)=>db.from("contacts").select("*").eq("workspace_id",ws.id).eq(field,value).maybeSingle();
-      const [er,pr]=await Promise.all([p.email?query("email",p.email):Promise.resolve({data:null,error:null}),phone?query("phone",phone):Promise.resolve({data:null,error:null})]);
-      if(er.error||pr.error||(er.data&&pr.data&&er.data.id!==pr.data.id))throw new Error("Conflicting identifiers");
-      const current=er.data??pr.data;
-      if(current){
-        const custom={...(current.custom??{})};
-        for(const [k,v] of Object.entries(p.custom))if(custom[k]===undefined||custom[k]===null||custom[k]==="")custom[k]=v;
-        const consent={...(current.marketing_consent??{})};
-        for(const k of ["email","whatsapp"] as const)if(p.marketing_consent[k].status==="declined"||(!consent[k]&&p.marketing_consent[k].status==="confirmed"))consent[k]=p.marketing_consent[k];
-        const {error}=await db.from("contacts").update({tags:Array.from(new Set([...(current.tags??[]),...p.tags])),custom,company:current.company??p.company,marketing_consent:consent,
-          ...(p.marketing_consent.email.status==="declined"?{email_opt_out:true}:{}),...(p.marketing_consent.whatsapp.status==="declined"?{whatsapp_opt_out:true}:{})}).eq("id",current.id).eq("workspace_id",ws.id);
-        if (error) failed++; else merged++;
-      }else{
-        const {error}=await db.from("contacts").insert({...p,workspace_id:ws.id,phone});
-        if (error) failed++; else created++;
-      }
-    }catch{failed++;}
-  }
-  redirect(`/contacts/import?done=${created}&merged=${merged}&skipped=${skipped}&failed=${failed}`);
+export async function previewContactImport(fd:FormData):Promise<import("@/lib/contactImportReview").ImportReview>{
+ const {ws}=await requireStaff();
+ const empty={created:0,merged:0,skipped:0,issues:[],emailConsent:0,whatsappConsent:0};
+ try{
+  const {prepareReviewedImport,importReviewToken}=await import("@/lib/contactImportReview");
+  const plan=await prepareReviewedImport(ws.id,fd);
+  if(plan.issues.length)return {...empty,issues:plan.issues,emailConsent:plan.emailConsent,whatsappConsent:plan.whatsappConsent};
+  const {data,error}=await supabaseAdmin().rpc("inspect_contact_import",{p_workspace:ws.id,p_rows:plan.prepared});
+  if(error||!data||!Array.isArray(data.issues))throw new Error("Identity preview unavailable.");
+  return {...data,emailConsent:plan.emailConsent,whatsappConsent:plan.whatsappConsent,...(data.issues.length?{}:{token:importReviewToken(ws.id,plan.prepared)})};
+ }catch(e){return {...empty,error:e instanceof Error?e.message:"Import preview unavailable."};}
+}
+export async function importContacts(fd:FormData){
+ const {ws}=await requireStaff();
+ let result:{created:number;merged:number;skipped:number};
+ try{
+  const {prepareReviewedImport,validImportReviewToken}=await import("@/lib/contactImportReview");
+  const plan=await prepareReviewedImport(ws.id,fd);
+  if(plan.issues.length||!validImportReviewToken(ws.id,plan.prepared,String(fd.get("preview_token")??"")))throw new Error("Review this exact file and settings before importing.");
+  const {data,error}=await supabaseAdmin().rpc("commit_reviewed_contact_import",{p_workspace:ws.id,p_rows:plan.prepared});
+  if(error||!data||!Number.isInteger(data.created)||!Number.isInteger(data.merged)||!Number.isInteger(data.skipped))throw new Error("Import could not be committed. No partial import is reported; review again.");
+  result=data;
+ }catch(e){redirect("/contacts/import?error="+encodeURIComponent(e instanceof Error?e.message:"Import unavailable."));}
+ redirect(`/contacts/import?done=${result.created}&merged=${result.merged}&skipped=${result.skipped}&failed=0`);
 }
 
 // ───────── Knowledge base and agent ─────────

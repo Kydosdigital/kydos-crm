@@ -208,3 +208,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0063_engagement_smart_lists.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/engagement_smart_list_assert.sql
+      - name: Reviewed contact import identity isolation and atomic commit
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0064_reviewed_contact_import.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/reviewed_contact_import_assert.sql

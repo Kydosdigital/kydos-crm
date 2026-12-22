@@ -60,11 +60,13 @@ test("saves check the database result before the success toast", () => {
   }
 });
 
-test("CSV import only counts rows that were actually saved", () => {
+test("CSV import is reviewed, atomic and only reports committed counts", () => {
   const f = fn("importContacts");
-  assert.match(f, /if \(error\) failed\+\+; else created\+\+;/);
-  assert.match(f, /if \(error\) failed\+\+; else merged\+\+;/);
-  assert.match(f, /&failed=\$\{failed\}/);
+  assert.ok(f.indexOf("validImportReviewToken(ws.id") < f.indexOf('rpc("commit_reviewed_contact_import"'));
+  assert.match(f, /if\(error\|\|!data/);
+  assert.match(f, /done=\$\{result.created\}/);
+  assert.match(fn("previewContactImport"), /inspect_contact_import/);
+  assert.doesNotMatch(fn("previewContactImport"), /commit_reviewed_contact_import/);
   assert.match(read("app/(app)/contacts/import/page.tsx"), /could not be saved/);
 });
 
@@ -109,3 +111,4 @@ test("must() throws on a failed write so the toast reports failure, and the app 
   assert.match(ui, /it was not saved/);
   assert.doesNotMatch(ui, /error\.message|\.message\}/, "the boundary must not echo internal error messages");
 });
+
