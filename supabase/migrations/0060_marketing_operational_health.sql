@@ -19,6 +19,7 @@ end $$;
 create function public.marketing_health_summary(p_workspace uuid)
 returns jsonb language sql stable security definer set search_path=public,pg_temp as $$
  select jsonb_build_object(
+  'as_of',statement_timestamp(),
   'reply_pending',(select count(*) from public.marketing_reply_events where workspace_id=p_workspace and processed_at is null),
   'reply_retrying',(select count(*) from public.marketing_reply_events where workspace_id=p_workspace and processed_at is null and attempts>0),
   'reply_oldest',(select min(created_at) from public.marketing_reply_events where workspace_id=p_workspace and processed_at is null),

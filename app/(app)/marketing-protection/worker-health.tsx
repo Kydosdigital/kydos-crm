@@ -3,7 +3,7 @@ import {emailPilotConfigured,emailPilotEnabled} from "@/lib/emailCampaignPilot";
 import {whatsappQueueConfigured,whatsappQueueEnabled} from "@/lib/whatsappCampaignQueue";
 import {Alert,Card,CardTitle} from "@/components/ui";
 type Worker={worker:string;started_at:string;finished_at:string;result:string;last_ok_at:string|null};
-type Summary={reply_pending:number;reply_retrying:number;reply_oldest:string|null;engagement_pending:number;engagement_retrying:number;engagement_oldest:string|null;workflow_due:number;email_queued:number;email_unknown:number;whatsapp_queued:number;whatsapp_unknown:number;workers:Worker[]};
+type Summary={as_of:string;reply_pending:number;reply_retrying:number;reply_oldest:string|null;engagement_pending:number;engagement_retrying:number;engagement_oldest:string|null;workflow_due:number;email_queued:number;email_unknown:number;whatsapp_queued:number;whatsapp_unknown:number;workers:Worker[]};
 function when(value:string|null|undefined){return value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/London"}):"Not observed";}
 export default async function WorkerHealth({workspace}:{workspace:string}){
  const {data,error}=await supabaseAdmin().rpc("marketing_health_summary",{p_workspace:workspace});
@@ -16,6 +16,6 @@ export default async function WorkerHealth({workspace}:{workspace:string}){
  ].map(([label,value])=><div key={String(label)} className="well p-3"><p className="text-xs text-muted">{label}</p><p className="text-xl font-semibold">{value}</p></div>)}</div>
  {(h.reply_retrying>0||h.engagement_retrying>0)&&<Alert tone="warning">Retrying {h.reply_retrying} reply and {h.engagement_retrying} email events. Check workflow settings before replacing them.</Alert>}
  <p className="text-xs text-muted mt-2">Oldest pending reply: {when(h.reply_oldest)}. Oldest pending email signal: {when(h.engagement_oldest)}.</p>
- {workers.map(w=>{const receipt=h.workers.find(x=>x.worker===w.id);const stale=!receipt||Date.now()-Date.parse(receipt.finished_at)>10*60*1000;return <div key={w.id} className="border-t border-line py-3"><div className="flex justify-between gap-2"><b className="text-sm">{w.label}</b><span className="text-xs font-medium">{!w.configured?"Not configured":!w.enabled?"Paused":stale?"Not recently verified":receipt.result==="ok"?"Recent successful sweep":receipt.result==="paused"?"Worker paused":receipt.result==="degraded"?"Needs attention":"Sweep failed"}</span></div>{w.configured&&<p className="text-xs text-muted">Last result: {when(receipt?.finished_at)} · Last successful sweep: {when(receipt?.last_ok_at)}</p>}</div>})}
+ {workers.map(w=>{const receipt=h.workers.find(x=>x.worker===w.id);const stale=!receipt||Date.parse(h.as_of)-Date.parse(receipt.finished_at)>10*60*1000;return <div key={w.id} className="border-t border-line py-3"><div className="flex justify-between gap-2"><b className="text-sm">{w.label}</b><span className="text-xs font-medium">{!w.configured?"Not configured":!w.enabled?"Paused":stale?"Not recently verified":receipt?.result==="ok"?"Recent successful sweep":receipt?.result==="paused"?"Worker paused":receipt?.result==="degraded"?"Needs attention":"Sweep failed"}</span></div>{w.configured&&<p className="text-xs text-muted">Last result: {when(receipt?.finished_at)} · Last successful sweep: {when(receipt?.last_ok_at)}</p>}</div>})}
  </Card>;
 }
