@@ -22,6 +22,7 @@ export default async function EditAutomation({ params, searchParams }: { params:
     <Page width="narrow">
       <PageHeader back={{ href: "/automations", label: "Back to automations" }} title="Edit automation" description={a.name} />
       {error && <Alert tone="danger">{error}</Alert>}
+      {a.trigger_type==="date_reached" && a.date_trigger_error && <Alert tone="warning">{a.date_trigger_error} The scheduler retries after the configured delay.</Alert>}
       <Card>
         <form action={updateAutomation} className="flex flex-col gap-3">
           <input type="hidden" name="id" value={a.id} />

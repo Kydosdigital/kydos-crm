@@ -44,6 +44,7 @@ export type TriggerEvent =
 
 /** Call whenever something happens. Enrols the contact in every matching active automation. */
 export async function fireTrigger(workspaceId: string, contactId: string, ev: TriggerEvent, context: Record<string, unknown> = {}) {
+  if (ev.type === "date_reached") throw new Error("Date triggers must use the scoped scheduler.");
   const db = supabaseAdmin();
   const { data: owned } = checked(await db.from("contacts").select("id").eq("workspace_id", workspaceId).eq("id", contactId).maybeSingle());
   if (!owned) throw new Error("Automation contact is outside the workspace or missing.");

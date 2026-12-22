@@ -31,3 +31,5 @@ insert into public.bookings values('80000000-0000-0000-0000-000000000001','10000
 
 alter table public.contacts add column first_name text,add column last_name text,add column company text,add column source text,add column phone text,add column custom jsonb not null default '{}';
 create table public.smart_lists(id uuid primary key,workspace_id uuid not null references public.workspaces(id),name text not null,filter jsonb not null default '{}');
+
+alter table public.automations add column trigger_type text not null default 'contact_created',add column trigger_config jsonb not null default '{}',add column last_date_check date;

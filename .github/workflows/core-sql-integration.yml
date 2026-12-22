@@ -88,3 +88,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0043_smart_list_email_pilot.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/smart_list_email_pilot_assert.sql
+      - name: Atomic date trigger isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0044_atomic_date_triggers.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/date_triggers_assert.sql
