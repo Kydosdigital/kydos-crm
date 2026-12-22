@@ -528,6 +528,19 @@ export async function cancelQueuedEmailCampaign(fd: FormData) {
   revalidatePath("/broadcast");
 }
 
+/** A protected test contact only; no audience lookup, campaign release or automatic retry. */
+export async function testMarketingCampaign(fd:FormData){
+ const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ if(userError||!user.user||fd.get("test_confirm")!=="on")redirect("/broadcast?error=Explicit%20test%20send%20confirmation%20required");
+ const db=supabaseAdmin();const {data:claim,error}=await db.rpc("claim_marketing_campaign_test",{p_workspace:ws.id,p_draft:String(fd.get("id")??""),p_contact:String(fd.get("test_contact")??""),p_actor:user.user.id,p_key:String(fd.get("test_key")??"")});
+ if(error||!claim?.id||!claim.contact||!claim.draft)redirect("/broadcast?error=Test%20send%20blocked%20or%20already%20attempted");
+ let accepted=false;
+ try{const {deliver}=await import("@/lib/campaign");accepted=(await deliver(ws,claim.contact,claim.draft,"test")).ok;}catch{console.error("Test dispatch not confirmed",claim.id);}
+ const result=await db.rpc("finish_marketing_campaign_test",{p_workspace:ws.id,p_attempt:claim.id,p_actor:user.user.id,p_accepted:accepted});
+ if(result.error||result.data!==true||!accepted)redirect("/broadcast?error=Test%20send%20not%20confirmed.%20Review%20the%20message%20record%20before%20retrying.");
+ redirect("/broadcast?test_accepted=1");
+}
+
 /** Offset of Europe/London from UTC at a given local datetime-local string (handles BST). */
 function londonOffsetMs(local: string) {
   const asUtc = new Date(local + "Z");

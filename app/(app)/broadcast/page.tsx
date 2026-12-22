@@ -1,19 +1,21 @@
 import { currentRole, requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign } from "../../actions";
+import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign,testMarketingCampaign } from "../../actions";
 import { randomUUID } from "crypto";
 import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, previewEmailPilotList, type PilotSummary } from "@/lib/emailCampaignPilot";
 import { Clock, Send, Users } from "lucide-react";
 import { Alert, Card, CardTitle, ChannelIcon, Field, Page, PageHeader, Section, StatusBadge } from "@/components/ui";
 
-export default async function Broadcast({ searchParams }: { searchParams: Promise<{ tag?: string; list?: string; error?: string; done?: string; of?: string; scheduled?: string; queued?: string; draft_saved?:string; channel?: string }> }) {
-  const { tag, list, error, done, of, scheduled, queued,draft_saved, channel: ch } = await searchParams;
+export default async function Broadcast({ searchParams }: { searchParams: Promise<{ tag?: string; list?: string; error?: string; done?: string; of?: string; scheduled?: string; queued?: string; draft_saved?:string; test_accepted?:string; channel?: string }> }) {
+  const { tag, list, error, done, of, scheduled, queued,draft_saved,test_accepted, channel: ch } = await searchParams;
   const channel = (ch === "sms" || ch === "whatsapp" ? ch : "email") as "email" | "sms" | "whatsapp";
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const role=await currentRole(ws.id);const admin=role==="owner"||role==="admin";
   const {data:drafts,error:draftError}=await supabaseAdmin().from("marketing_campaign_drafts").select("*").eq("workspace_id",ws.id).order("created_at",{ascending:false}).limit(30);
+  const testContacts=admin?await supabaseAdmin().from("contacts").select("id,first_name,last_name,email,phone").eq("workspace_id",ws.id).eq("marketing_test_contact",true).eq("marketing_suppressed",false).order("id").limit(100):null;
+  const testHistory=admin?await supabaseAdmin().from("marketing_campaign_tests").select("id,draft_id,contact_id,channel,status,created_at").eq("workspace_id",ws.id).order("created_at",{ascending:false}).limit(30):null;
   let count: number | null = null;
   let listName: string | null = null;
   if (list) {
@@ -32,6 +34,8 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
   return (
     <Page>
       <PageHeader title="Bulk campaigns" description="Create an email, SMS or WhatsApp campaign draft, approve its content, then explicitly release it. Protected contacts are excluded." />
+      {test_accepted&&<Alert tone="success">Provider accepted the single test message. No campaign was released.</Alert>}
+      {(testContacts?.error||testHistory?.error)&&<Alert tone="warning">Test sending or history unavailable.</Alert>}
       {draft_saved&&<Alert tone="success">Draft saved. Nothing has been queued or sent.</Alert>}
       {draftError&&<Alert tone="danger">Campaign drafts could not be loaded.</Alert>}
       {error && <Alert tone="danger">{error}</Alert>}
@@ -78,6 +82,10 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
             <div className="flex justify-between gap-2"><b>{d.subject??d.wa_template??"SMS campaign"}</b><StatusBadge status={d.status}/></div>
             <p className="text-xs text-muted mt-1">{d.channel} · {d.source_tag??"Smart list"} · {d.due_at?new Date(d.due_at).toLocaleString("en-GB",{timeZone:"Europe/London"}):"On release"}</p>
             <details className="mt-2"><summary className="font-medium">Review content</summary><p className="whitespace-pre-wrap break-words mt-2">{d.body}</p>{d.wa_template&&<p>Template: {d.wa_template} ({d.wa_lang})</p>}</details>
+            {admin&&["draft","approved"].includes(d.status)&&["email","whatsapp"].includes(d.channel)&&<details className="mt-3 border-t border-line pt-2"><summary className="font-medium">Send to a test contact</summary>
+              {!(testContacts?.data??[]).some(c=>d.channel==="email"?c.email:c.phone)?<p className="text-xs text-muted mt-2">Mark your own contact as a test identity in its marketing protection settings first.</p>:<form action={testMarketingCampaign} className="grid gap-2 mt-2"><input type="hidden" name="id" value={d.id}/><input type="hidden" name="test_key" value={randomUUID()}/><Field label="Test recipient"><select name="test_contact" required className="select"><option value="">Choose your test contact</option>{(testContacts?.data??[]).filter(c=>d.channel==="email"?c.email:c.phone).map(c=><option key={c.id} value={c.id}>{[c.first_name,c.last_name].filter(Boolean).join(" ")} · {d.channel==="email"?c.email:c.phone}</option>)}</select></Field><label className="check-row"><input type="checkbox" name="test_confirm" required className="checkbox"/>Send one real test message to this identity only.</label><button className="btn btn-secondary btn-sm">Send test</button></form>}
+              {(testHistory?.data??[]).filter(t=>t.draft_id===d.id).slice(0,3).map(t=><p key={t.id} className="text-xs text-muted mt-2">{new Date(t.created_at).toLocaleString("en-GB",{timeZone:"Europe/London"})} · {t.status==="claimed"?"Outcome unconfirmed":t.status==="accepted"?"Provider accepted":"Not confirmed; review before retrying"}</p>)}
+            </details>}
             {admin&&d.status==="draft"&&<form action={transitionMarketingCampaign} className="mt-3 flex gap-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="approve" className="btn btn-secondary btn-sm">Approve draft</button><button name="action" value="cancel" className="btn btn-danger btn-sm">Cancel draft</button></form>}
             {admin&&d.status==="approved"&&<><form action={releaseMarketingCampaign} className="mt-3 flex flex-col gap-2"><input type="hidden" name="id" value={d.id}/><label className="check-row"><input name="release_confirm" type="checkbox" required className="checkbox"/>I authorise real marketing dispatch for this approved audience.</label><button className="btn btn-primary btn-sm">Release to queue</button></form><form action={transitionMarketingCampaign} className="mt-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="withdraw" className="btn btn-secondary btn-sm">Withdraw approval</button></form></>}
             {d.status==="released"&&<p className="text-xs text-muted mt-2">Released to {d.delivery_kind==="pilot"?"durable email queue":"bounded scheduled dispatch"}. See delivery status below.</p>}
