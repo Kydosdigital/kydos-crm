@@ -8,6 +8,7 @@ import { Alert, Badge, EmptyState, Field, Page, PageHeader, humanise } from "@/c
 import { Modal } from "@/components/ui/modal";
 import { PRESETS } from "@/lib/automationPresets";
 import { StepReference } from "./step-reference";
+import { WorkflowSettings } from "@/components/ui/workflow-settings";
 import { StepBuilder } from "@/components/ui/step-builder";
 
 const STEP_ICON: Record<string, LucideIcon> = {
@@ -48,6 +49,7 @@ export default async function Automations({ searchParams }: { searchParams: Prom
                   <select name="trigger_type" className="select">
                     <option value="contact_created">New contact</option>
                     <option value="tag_added">Tag added</option>
+                    <option value="tag_removed">Tag removed</option>
                     <option value="form_submitted">Form submitted</option>
                     <option value="stage_changed">Stage changed (any)</option>
                     <option value="booking_created">Booking made (Cal.com)</option>
@@ -67,9 +69,10 @@ export default async function Automations({ searchParams }: { searchParams: Prom
                   <input name="trigger_value" placeholder="Tag or form slug (optional). Date trigger: field_key, days offset, e.g. renewal_date, -7 (add ,yearly for birthdays)" className="input" />
                 </Field>
               </div>
+              <WorkflowSettings />
               <Field label="Steps"><StepBuilder defaultValue={example} /></Field>
               <StepReference />
-              <button className="btn btn-primary self-start">Create automation</button>
+              <button className="btn btn-primary self-start">Create paused automation</button>
             </form>
           </Modal>
         }

@@ -27,7 +27,7 @@ function checked<T extends { error: { message?: string } | null }>(result: T): T
 
 export type TriggerEvent =
   | { type: "contact_created" }
-  | { type: "tag_added"; tag: string }
+  | { type: "tag_added" | "tag_removed"; tag: string }
   | { type: "stage_changed"; stage_id: string }
   | { type: "form_submitted"; form: string }
   | { type: "booking_created" }
@@ -42,11 +42,20 @@ export type TriggerEvent =
   | { type: "deal_lost" }
   | { type: "proposal_accepted" };
 
+function tagRule(value:unknown): string[] {
+  if(value===undefined)return [];
+  if(!Array.isArray(value)||value.some(x=>typeof x!=="string"||!x.trim()))throw new Error("Invalid marketing tag settings.");
+  return value;
+}
+function audienceAllowed(cfg:Record<string,unknown>,tags:string[]) {
+  return tagRule(cfg.require_tags).every(t=>tags.includes(t)) && !tagRule(cfg.exclude_tags).some(t=>tags.includes(t));
+}
+
 /** Call whenever something happens. Enrols the contact in every matching active automation. */
 export async function fireTrigger(workspaceId: string, contactId: string, ev: TriggerEvent, context: Record<string, unknown> = {}) {
   if (ev.type === "date_reached") throw new Error("Date triggers must use the scoped scheduler.");
   const db = supabaseAdmin();
-  const { data: owned } = checked(await db.from("contacts").select("id").eq("workspace_id", workspaceId).eq("id", contactId).maybeSingle());
+  const { data: owned } = checked(await db.from("contacts").select("id,tags").eq("workspace_id", workspaceId).eq("id", contactId).maybeSingle());
   if (!owned) throw new Error("Automation contact is outside the workspace or missing.");
   const { data: autos } = checked(await db
     .from("automations")
@@ -55,8 +64,13 @@ export async function fireTrigger(workspaceId: string, contactId: string, ev: Tr
     .eq("trigger_type", ev.type)
     .eq("active", true));
   for (const a of autos ?? []) {
-    const cfg = (a.trigger_config ?? {}) as Record<string, string>;
-    if (ev.type === "tag_added" && cfg.tag && cfg.tag !== ev.tag) continue;
+    const cfg = (a.trigger_config ?? {}) as Record<string, unknown>;
+    if (!audienceAllowed(cfg,owned.tags??[])) continue;
+    if ((ev.type === "tag_added" || ev.type === "tag_removed") && cfg.tag && cfg.tag !== ev.tag) continue;
+    if (ev.type==="tag_removed" && !cfg.tag) continue;
+    if (ev.type==="reply_received" && cfg.reply_channel && cfg.reply_channel!==context.channel) continue;
+    if (ev.type==="reply_received" && cfg.reply_text && String(cfg.reply_text).trim().toLowerCase()!==String(context.reply_text??"").trim().toLowerCase()) continue;
+    if (ev.type==="email_clicked" && cfg.click_url) {try {if(new URL(String(context.url)).href!==cfg.click_url)continue;}catch{continue;}}
     if (ev.type === "stage_changed" && cfg.stage_id && cfg.stage_id !== ev.stage_id) continue;
     if (ev.type === "form_submitted" && cfg.form && cfg.form !== ev.form) continue;
     await enrolAutomationOnce(workspaceId,a.id,contactId,context,["email_opened","email_clicked","reply_received"].includes(ev.type));
@@ -179,7 +193,7 @@ async function advance(run: Run) {
     db.from("automation_steps").select("*").eq("workspace_id", run.workspace_id).eq("automation_id", run.automation_id).eq("position", run.step_position).maybeSingle(),
     db.from("contacts").select("*").eq("workspace_id", run.workspace_id).eq("id", run.contact_id).single(),
     db.from("workspaces").select("*").eq("id", run.workspace_id).single(),
-    db.from("automations").select("id,active").eq("workspace_id", run.workspace_id).eq("id", run.automation_id).maybeSingle(),
+    db.from("automations").select("id,active,trigger_config").eq("workspace_id", run.workspace_id).eq("id", run.automation_id).maybeSingle(),
   ]);
   const { data: step } = checked(stepResult);
   const { data: contact } = checked(contactResult);
@@ -191,9 +205,20 @@ async function advance(run: Run) {
     return;
   }
 
+  const rules=(automation.trigger_config??{}) as Record<string,unknown>;
+  const finish=async(status:"done"|"stopped")=>{
+    if(typeof rules.cleanup_tag==="string"&&rules.cleanup_tag.trim()){
+      const {data}=checked(await db.rpc("finish_workflow_with_cleanup",{p_workspace:run.workspace_id,p_run:run.id,p_token:run.claim_token,p_status:status,p_cleanup_tag:rules.cleanup_tag}));
+      if(data!==true)throw new Error("Workflow cleanup claim lost.");
+    }else await releaseClaim(run,{status});
+  };
+  if (!audienceAllowed(rules,contact.tags??[]) || tagRule(rules.exit_tags).some(t=>(contact.tags??[]).includes(t))
+      || (rules.stop_on_reply===true && await evalCond("replied",run,contact))
+      || (rules.stop_on_booking===true && await evalCond("booked",run,contact))) {
+    await finish("stopped");return;
+  }
   if (!step) {
-    await releaseClaim(run, { status: "done" });
-    return;
+    await finish("done");return;
   }
 
   const cfg = (step.config ?? {}) as Record<string, string | number>;
@@ -228,10 +253,10 @@ async function advance(run: Run) {
       requireAccepted(await sendSms(ws, contact, render(String(cfg.body ?? ""), contact)), "SMS");
       break;
     case "add_tag":
-      checked(await db.from("contacts").update({ tags: Array.from(new Set([...(contact.tags ?? []), String(cfg.tag)])) }).eq("workspace_id", ws.id).eq("id", contact.id));
+      checked(await db.rpc("mutate_workflow_tags",{p_workspace:ws.id,p_contact:contact.id,p_add:[String(cfg.tag)],p_remove:[]}));
       break;
     case "remove_tag":
-      checked(await db.from("contacts").update({ tags: (contact.tags ?? []).filter((t: string) => t !== cfg.tag) }).eq("workspace_id", ws.id).eq("id", contact.id));
+      checked(await db.rpc("mutate_workflow_tags",{p_workspace:ws.id,p_contact:contact.id,p_add:[],p_remove:[String(cfg.tag)]}));
       break;
     case "move_stage": {
       const q = db.from("stages").select("id,pipeline_id").eq("workspace_id", ws.id);
@@ -275,7 +300,7 @@ async function advance(run: Run) {
     }
     case "end":
       stop = true;
-      await releaseClaim(run, { status: "done" });
+      await finish("done");
       return;
     case "wait_until": {
       if (await evalCond(String(cfg.cond ?? ""), run, contact)) {
@@ -348,7 +373,7 @@ async function advance(run: Run) {
   }
 
   if (stop) {
-    await releaseClaim(run, { status: "stopped" });
+    await finish("stopped");
     return;
   }
   await releaseClaim(run, { step_position: run.step_position + jump, next_run_at: nextAt.toISOString(), ...(clearWaitStart ? { wait_started_at: null } : {}) });

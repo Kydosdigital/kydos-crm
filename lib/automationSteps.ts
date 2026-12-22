@@ -64,14 +64,34 @@ export function stepsToText(steps: StepRow[]): string {
 }
 
 export function triggerConfig(type: string, value: string | null): Record<string, unknown> {
-  if (type === "tag_added") return { tag: value };
+  if ((type === "tag_added" || type === "tag_removed")) return { tag: value };
   if (type === "form_submitted") return { form: value };
   if (type === "date_reached") { const [field, off, yr] = (value ?? "").split(",").map((x) => x.trim()); return { field, offset_days: off || "0", yearly: yr === "yearly" ? "1" : "0" }; }
   return {};
 }
 export function triggerValue(type: string, c: Record<string, unknown>): string {
-  if (type === "tag_added") return String(c.tag ?? "");
+  if ((type === "tag_added" || type === "tag_removed")) return String(c.tag ?? "");
   if (type === "form_submitted") return String(c.form ?? "");
   if (type === "date_reached") return [c.field, c.offset_days ?? "0", c.yearly === "1" ? "yearly" : ""].filter((x) => x !== "").join(", ");
   return "";
+}
+
+/** Generic marketing settings, stored with the trigger. Unset values keep legacy behaviour. */
+export function workflowSettings(fd: FormData): Record<string, unknown> {
+  const str=(key:string)=>String(fd.get(key)??"").trim();
+  const tags=(key:string)=>Array.from(new Set(str(key).split(",").map(t=>t.trim()).filter(Boolean)));
+  const out:Record<string,unknown>={};
+  for(const k of ["require_tags","exclude_tags","exit_tags"]) {const list=tags(k);if(list.length>20||list.some(t=>t.length>100))throw new Error("Use up to 20 tags of 100 characters.");if(list.length)out[k]=list;}
+  const type=str("trigger_type");
+  if(type==="reply_received") {
+    const channel=str("reply_channel"),reply=str("reply_text");
+    if(channel&&!["email","whatsapp","sms","messenger","instagram"].includes(channel))throw new Error("Invalid reply channel.");
+    if(reply.length>250)throw new Error("Reply text is too long.");
+    if(channel)out.reply_channel=channel;if(reply)out.reply_text=reply;
+  }
+  if(type==="email_clicked"&&str("click_url")){const u=new URL(str("click_url"));if(!["http:","https:"].includes(u.protocol))throw new Error("Use an HTTP(S) click URL.");out.click_url=u.href;}
+  if(fd.get("stop_on_reply")==="on")out.stop_on_reply=true;
+  if(fd.get("stop_on_booking")==="on")out.stop_on_booking=true;
+  if(str("cleanup_tag")){if(str("cleanup_tag").length>100)throw new Error("Cleanup tag is too long.");out.cleanup_tag=str("cleanup_tag");}
+  return out;
 }

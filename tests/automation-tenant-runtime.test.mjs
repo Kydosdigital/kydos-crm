@@ -18,6 +18,8 @@ function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
       if (overrides.claimError) return {data:null,error:{message:"RPC unavailable"}};
       return good(claimedRuns.filter(r => !params.p_exclude_ids.includes(r.id)).slice(0,1));
     }
+    if(name==="mutate_workflow_tags")return good(1);
+    if(name==="finish_workflow_with_cleanup")return good(true);
     throw Error("unknown RPC");
   }, from(table) {
     const q = { table, filters: [], op: "read" }; queries.push(q);
@@ -146,4 +148,33 @@ test("booking trigger retains explicit booking context",async()=>{
   const h=setup({automations:good([{id:"auto-a",trigger_config:{}}])});
   await h.fireTrigger("a","contact-a",{type:"booking_created"},{booking_id:"booking-a"});
   assert.deepEqual(h.enrolments,[["a","auto-a","contact-a",{booking_id:"booking-a"},false]]);
+});
+
+test("reply scope filters both campaign membership and exact reply action",async()=>{
+ const autos=good([{id:"auto-a",trigger_config:{require_tags:["audience"],exclude_tags:["client"],reply_channel:"whatsapp",reply_text:"Yes please"}},{id:"other",trigger_config:{require_tags:["other"]}}]);
+ const h=setup({contacts:good({id:"contact-a",tags:["audience"]}),automations:autos});
+ await h.fireTrigger("a","contact-a",{type:"reply_received"},{channel:"email",reply_text:"Yes please"});
+ await h.fireTrigger("a","contact-a",{type:"reply_received"},{channel:"whatsapp",reply_text:"not yes"});
+ assert.equal(h.enrolments.length,0);
+ await h.fireTrigger("a","contact-a",{type:"reply_received"},{channel:"whatsapp",reply_text:" YES PLEASE "});
+ assert.equal(h.enrolments.length,1);assert.equal(h.enrolments[0][1],"auto-a");
+});
+test("click URL filters do not trigger on an unrelated destination",async()=>{
+ const h=setup({automations:good([{id:"auto-a",trigger_config:{click_url:"https://example.invalid/yes"}}])});
+ await h.fireTrigger("a","contact-a",{type:"email_clicked"},{url:"https://example.invalid/no"});
+ await h.fireTrigger("a","contact-a",{type:"email_clicked"},{url:"https://example.invalid/yes"});
+ assert.equal(h.enrolments.length,1);
+});
+test("exit rules and cleanup prevent an outgoing step",async()=>{
+ const h=setup({contacts:good({id:"contact-a",tags:["client"]}),automations:good({id:"auto-a",active:true,trigger_config:{exclude_tags:["client"],cleanup_tag:"active"}})});
+ await h.processDueRuns();assert.equal(h.sends.length,0);
+ assert.equal(h.rpcCalls.find(c=>c.name==="finish_workflow_with_cleanup").params.p_status,"stopped");
+});
+test("reply guard stops a due step before provider",async()=>{
+ const h=setup({automations:good({id:"auto-a",active:true,trigger_config:{stop_on_reply:true}}),messages:{count:1,error:null}});
+ await h.processDueRuns();assert.equal(h.sends.length,0);assert.equal(h.queries.find(q=>q.op==="update").value.status,"stopped");
+});
+test("workflow tag mutations delegate transactionally",async()=>{
+ const h=setup({automation_steps:good({type:"remove_tag",config:{tag:"active"}})});
+ await h.processDueRuns();assert.deepEqual(h.rpcCalls.find(c=>c.name==="mutate_workflow_tags").params,{p_workspace:"a",p_contact:"contact-a",p_add:[],p_remove:["active"]});
 });

@@ -198,10 +198,7 @@ export async function addTag(fd: FormData) {
   const tag = s(fd, "tag");
   if (!tag) return;
   if (!(await contactInWorkspace(db, ws.id, id))) return;
-  const { data: c } = await db.from("contacts").select("tags").eq("id", id).eq("workspace_id", ws.id).single();
-  if (!c || c.tags.includes(tag)) return;
-  must(await db.from("contacts").update({ tags: [...c.tags, tag] }).eq("id", id).eq("workspace_id", ws.id));
-  await fireTrigger(ws.id, id, { type: "tag_added", tag });
+  must(await supabaseAdmin().rpc("mutate_workflow_tags",{p_workspace:ws.id,p_contact:id,p_add:[tag],p_remove:[]}));
   revalidatePath(`/contacts/${id}`);
 }
 
@@ -344,11 +341,11 @@ export async function moveOpportunity(fd: FormData) {
 export async function createAutomation(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  const { parseSteps, triggerConfig } = await import("@/lib/automationSteps");
+  const { parseSteps, triggerConfig, workflowSettings } = await import("@/lib/automationSteps");
   const triggerType = String(fd.get("trigger_type"));
   const { data: a } = await db
     .from("automations")
-    .insert({ workspace_id: ws.id, name: s(fd, "name")!, trigger_type: triggerType, trigger_config: triggerConfig(triggerType, s(fd, "trigger_value")) })
+    .insert({ workspace_id: ws.id, name: s(fd, "name")!, trigger_type: triggerType, trigger_config: {...triggerConfig(triggerType, s(fd, "trigger_value")),...workflowSettings(fd)}, active: false })
     .select("id")
     .single();
   if (!a) redirect("/automations?error=" + encodeURIComponent("The automation was not created. Give it a name and a trigger, then try again."));
@@ -379,13 +376,17 @@ export async function createFromPreset(fd: FormData) {
 export async function updateAutomation(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  const { parseSteps, triggerConfig } = await import("@/lib/automationSteps");
+  const { parseSteps, triggerConfig, workflowSettings } = await import("@/lib/automationSteps");
   const id = String(fd.get("id"));
   const triggerType = String(fd.get("trigger_type"));
-  const { error } = await db.from("automations").update({ name: s(fd, "name")!, trigger_type: triggerType, trigger_config: triggerConfig(triggerType, s(fd, "trigger_value")) }).eq("id", id).eq("workspace_id", ws.id);
+  const {data:current}=must(await db.from("automations").select("active").eq("id",id).eq("workspace_id",ws.id).maybeSingle());
+  if(!current || current.active) redirect(`/automations/${id}?error=`+encodeURIComponent("Pause the automation before editing it."));
+  const {count:running,error:runError}=await db.from("automation_runs").select("id",{count:"exact",head:true}).eq("workspace_id",ws.id).eq("automation_id",id).eq("status","active");
+  if(runError||running===null||running>0)redirect(`/automations/${id}?error=`+encodeURIComponent("Active runs must finish or be reconciled before changing workflow steps."));
+  const { error } = await db.from("automations").update({ name: s(fd, "name")!, trigger_type: triggerType, trigger_config: {...triggerConfig(triggerType, s(fd, "trigger_value")),...workflowSettings(fd)} }).eq("id", id).eq("workspace_id", ws.id);
   if (error) redirect(`/automations/${id}?error=` + encodeURIComponent(error.message));
   const steps = parseSteps(String(fd.get("steps") ?? "")).map((st, position) => ({ automation_id: id, workspace_id: ws.id, position, ...st }));
-  await db.from("automation_steps").delete().eq("automation_id", id).eq("workspace_id", ws.id);
+  must(await db.from("automation_steps").delete().eq("automation_id", id).eq("workspace_id", ws.id));
   if (steps.length) {
     const { error: e2 } = await db.from("automation_steps").insert(steps);
     if (e2) redirect(`/automations/${id}?error=` + encodeURIComponent(e2.message));
@@ -416,7 +417,12 @@ export async function duplicateAutomation(fd: FormData) {
 export async function toggleAutomation(fd: FormData) {
   const { ws } = await requireAdmin();
   const db = await supabaseServer();
-  must(await db.from("automations").update({ active: fd.get("active") === "true" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
+  const id=String(fd.get("id")),active=fd.get("active")==="true";
+  if(active){
+    const {data:steps,error}=await db.from("automation_steps").select("id").eq("workspace_id",ws.id).eq("automation_id",id).limit(1);
+    if(error||!steps?.length)redirect("/automations?error="+encodeURIComponent("Add workflow steps before activating."));
+  }
+  must(await db.from("automations").update({ active }).eq("id", id).eq("workspace_id", ws.id));
   revalidatePath("/automations");
 }
 
@@ -425,13 +431,18 @@ export async function updateContact(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("contact_id"));
-  const tags = (s(fd, "tags") ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+  const tags = Array.from(new Set((s(fd, "tags") ?? "").split(",").map((t) => t.trim()).filter(Boolean)));
+  const {data:before,error:beforeError}=await db.from("contacts").select("tags").eq("workspace_id",ws.id).eq("id",id).maybeSingle();
+  if(beforeError||!before)redirect("/contacts?error=Contact not found");
   const { error } = await db.from("contacts").update({
     first_name: s(fd, "first_name"), last_name: s(fd, "last_name"), email: s(fd, "email"),
-    phone: toE164(s(fd, "phone")), company: s(fd, "company"), tags, consent_note: s(fd, "consent_note"),
+    phone: toE164(s(fd, "phone")), company: s(fd, "company"), consent_note: s(fd, "consent_note"),
     email_opt_out: fd.get("email_opt_out") === "on", sms_opt_out: fd.get("sms_opt_out") === "on",
   }).eq("id", id).eq("workspace_id", ws.id);
   if (error) redirect(`/contacts/${id}?error=` + encodeURIComponent(error.message));
+  const old:string[]=before.tags??[];
+  const tagResult=await supabaseAdmin().rpc("mutate_workflow_tags",{p_workspace:ws.id,p_contact:id,p_add:tags.filter(t=>!old.includes(t)),p_remove:old.filter(t=>!tags.includes(t))});
+  if(tagResult.error)redirect(`/contacts/${id}?error=`+encodeURIComponent("Contact details saved, but tag changes were not committed. Review before retrying."));
   redirect(`/contacts/${id}`);
 }
 

@@ -94,10 +94,10 @@ export async function POST(req: Request) {
             const ins = await db.from("contacts").insert({ workspace_id: ws.id, phone, first_name: v.contacts?.[0]?.profile?.name ?? null, source: "inbound-whatsapp", tags: [] }).select("id,sms_opt_out").single();
             c = ins.data;
           }
-          const text = m.text?.body ?? `[${m.type}]`;
+          const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? `[${m.type}]`;
           if (c) {
             await db.from("messages").insert({ workspace_id: ws.id, contact_id: c.id, channel: "whatsapp", direction: "in", body: text, status: "received", provider_id: m.id });
-            await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp" });
+            await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp",reply_text:text });
             if (/^\s*stop\s*$/i.test(text)) await db.from("contacts").update({ sms_opt_out: true }).eq("id", c.id);
           }
         }

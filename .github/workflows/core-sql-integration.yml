@@ -117,3 +117,7 @@ jobs:
           wait "$first"
           grep -qx 1 /tmp/draft-one.txt
           echo AGENT_DRAFT_CONCURRENT_CLAIM_PASS
+      - name: Marketing workflow tag transitions and guarded cleanup
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0046_marketing_workflow_controls.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_workflow_assert.sql

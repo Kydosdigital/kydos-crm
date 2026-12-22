@@ -1,0 +1,24 @@
+# Marketing capability audit (Lead Engine requirements, 22 Dec 2026)
+Scope: generic CRM tools; no campaign-specific template, contacts, offer prices or workflows created. Audit against combined candidate #71 and read-only live schema. Production ledger has 28 records through KD-026, not the new durable queue/claim migrations. Main has diverged with independent MCP auth change; reconcile before any release. Existing workflows are not modified.
+
+| Requirement | Existing capability and remaining gap |
+| --- | --- |
+| Contact fields, tags, import | contacts/custom fields/CSV merge and consent note exist; CSV does not map custom fields or source/date/consent evidence individually. Need mapping, preview, duplicate conflict handling, channel consent and maintained suppression. |
+| Workflows and approval | Linear waits, booking-relative waits, branch conditions, tasks, stages, enrolled state and paused presets exist. #0046 makes new automation draft by default, scopes reply/click and audience, adds supported tag transitions, due-step exit and fenced cleanup. Immediate cancellation of future waiting runs still pending; already in-flight calls cannot be recalled. Existing active workflows unchanged. |
+| Tag events | #0046 wires manual tag edits and workflow add/remove atomically. Other intake paths still use their existing tag-added dispatch; CSV imports deliberately inert. |
+| Email messages | Branded email, editable templates, signed open/click pixel and unsubscribe exist. Custom fallback syntax, reusable template reference in workflow, declared per-campaign UTM, send attribution and workspace-wide rate policy need work. |
+| Trigger links | Existing signed click redirects and exact destination filters are useful for behaviour, not a safe positive/negative consent action: need explicit confirmation, scanner resistance and audited idempotent actions. |
+| WhatsApp | Direct Meta template and text delivery, template management and inbound/status handlers exist; template language selection in workflow, provider approval check, quick replies, channel window enforcement, deduplication, workspace routing and consent controls need parity. #0046 extracts quick-reply labels for exact text trigger but does not create templates or call provider. |
+| Booking | Cal.com webhook and reminder step types exist; booking host/provider config and actual email confirmations require QA. |
+| Pipeline/tasks/alerts | Existing open opportunity moves/creation and tasks, owner email notification. Need explicit pipeline/stage selection, task due offsets, reliable in-app notification and scoped provider receipts. |
+| Analytics | Engagement states and channel funnel exist, partial page-limited reads; campaign/step attribution, hot/cold scoping and complete smart-list audience needed. |
+| Campaign scheduling | Durable tag and supported smart-list email draft pilot exists through #65. Recurrence, engagement-state audience, quotas and durable WhatsApp queue absent. |
+| MCP | Existing tools can operate contacts/automations; full workflow CRUD/publish via API not verified. Independent MCP auth change in main must be reconciled. |
+
+## Build order
+1. Generic workflow controls, safe publication, cascading tag events and exit gates.
+2. Marketing-friendly template variables and import mapping, consent/suppression model.
+3. WhatsApp quick reply/template language/24-hour enforcement and replay safety.
+4. Confirmed trigger links and attribution, booking/reply cancellation, task/notification parity.
+5. Provider rate quotas, recurring and engagement-state queue support.
+6. Signed-in test workspace acceptance and separate provider tests. All sends remain disabled until authorised.
