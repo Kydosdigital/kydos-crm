@@ -64,3 +64,11 @@ test("internal pages cannot be framed by other sites; hosted forms can", async (
   const form = await request.get("/f/form/example", { failOnStatusCode: false });
   expect(form.headers()["x-frame-options"]).toBeUndefined();
 });
+
+test("confirmed marketing links are public but forged actions cannot be viewed or submitted", async ({request})=>{
+ const path="/a/00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002/forged";
+ const view=await request.get(path,{maxRedirects:0});
+ expect(view.status()).toBe(404);expect(await view.text()).toContain("This link is unavailable");
+ expect(view.headers()["cache-control"]).toContain("no-store");
+ expect((await request.post(path,{form:{confirm:"yes"},maxRedirects:0})).status()).toBe(404);
+});
