@@ -3,6 +3,7 @@ import { Resend } from "resend";
 import { createHmac, timingSafeEqual } from "crypto";
 import { supabaseAdmin } from "./supabase/admin";
 import { trackHtml } from "./tracking";
+import {actionSlugs,expandActionLinks} from "./marketingActionLinks";
 import { brandEmail, brandText } from "./emailBrand";
 
 type Workspace = {
@@ -82,14 +83,22 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
   const db = supabaseAdmin();
   const { data: row, error: recordError } = await db.from("messages").insert({ ...base, status: "queued" }).select("id").single();
   if (options?.requireReceipt && (recordError || !row)) return { ok: false as const, error: "message record unavailable" };
-  const html = brandEmail(ws, body, { unsubscribeUrl: unsub, preheader: body.replace(/\s+/g, " ").slice(0, 110) });
   try {
+    let renderedBody=body;
+    const slugs=actionSlugs(body);
+    if(slugs.length){
+      if(!row)throw new Error("Action links require a message audit record");
+      const {data:links,error}=await db.from("marketing_action_links").select("id,slug,label,expires_at").eq("workspace_id",ws.id).eq("active",true).in("slug",slugs);
+      if(error)throw new Error("Action links unavailable");
+      renderedBody=expandActionLinks(body,row.id,(links??[]).filter(x=>!x.expires_at||Date.parse(x.expires_at)>Date.now()),appUrl());
+    }
+    const html = brandEmail(ws, renderedBody, { unsubscribeUrl: unsub, preheader: body.replace(/\s+/g, " ").slice(0, 110) });
     const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
       from: ws.email_from,
       to: c.email,
       subject,
       html: row ? trackHtml(html, row.id) : html,
-      text: brandText(ws, body, unsub),
+      text: brandText(ws, renderedBody, unsub),
       ...(ws.reply_to ? { replyTo: ws.reply_to } : {}),
       headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     });

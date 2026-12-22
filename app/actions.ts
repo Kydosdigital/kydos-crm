@@ -1134,3 +1134,24 @@ export async function removeTrackingNumber(fd: FormData) {
   must(await (await supabaseServer()).from("tracking_numbers").delete().eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
   revalidatePath("/call-tracking");
 }
+
+// Confirmed marketing actions are workspace-owned definitions, not open/click tracking.
+export async function createMarketingAction(fd:FormData){
+ const {ws}=await requireAdmin();
+ const slug=String(fd.get("slug")??"").trim(),label=String(fd.get("label")??"").trim(),tag=String(fd.get("tag")??"").trim(),requiredTag=String(fd.get("required_tag")??"").trim();
+ const expires=String(fd.get("expires_at")??"").trim();
+ const {actionSlug}=await import("@/lib/marketingActionLinks");
+ const fail=(message:string)=>redirect("/templates?error="+encodeURIComponent(message));
+ if(!actionSlug.test(slug)||!label||label.length>100||/[\[\]|\r\n]/.test(label)||!tag||tag.length>100||requiredTag.length>100)fail("Invalid action link name, button label or tag.");
+ const expiry=expires?new Date(expires+"T23:59:59.999Z"):null;
+ if(expiry&&(!Number.isFinite(expiry.getTime())||expiry.getTime()<=Date.now()))fail("Choose a future expiry date.");
+ const {error}=await supabaseAdmin().from("marketing_action_links").insert({workspace_id:ws.id,slug,label,tag,required_tag:requiredTag||null,stop_marketing:fd.get("stop_marketing")==="on",expires_at:expiry?.toISOString()??null});
+ if(error)fail("Action could not be created. Use a unique name.");
+ revalidatePath("/templates");redirect("/templates");
+}
+export async function disableMarketingAction(fd:FormData){
+ const {ws}=await requireAdmin();
+ const {error}=await supabaseAdmin().from("marketing_action_links").update({active:false}).eq("workspace_id",ws.id).eq("id",String(fd.get("id")??""));
+ if(error)redirect("/templates?error=Action%20could%20not%20be%20disabled");
+ revalidatePath("/templates");redirect("/templates");
+}

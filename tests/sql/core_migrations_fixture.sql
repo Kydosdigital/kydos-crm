@@ -4,7 +4,7 @@ create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
 create table public.workspaces(id uuid primary key);
-create table public.contacts(id uuid primary key default gen_random_uuid(), workspace_id uuid not null references workspaces(id), email text, email_opt_out boolean not null default false, tags text[] not null default '{}', created_at timestamptz not null default now());
+create table public.contacts(id uuid primary key default gen_random_uuid(), workspace_id uuid not null references workspaces(id), email text, email_opt_out boolean not null default false, sms_opt_out boolean not null default false, tags text[] not null default '{}', created_at timestamptz not null default now());
 create table public.automations(id uuid primary key, workspace_id uuid not null references workspaces(id), active boolean not null default true);
 create table public.automation_runs(id uuid primary key, workspace_id uuid not null references workspaces(id), automation_id uuid not null references automations(id), contact_id uuid not null references contacts(id), status text not null default 'active' check(status in ('active','done','stopped','failed')), next_run_at timestamptz not null default now(), step_position int not null default 0, started_at timestamptz not null default now(), last_error text);
 create table public.retainers(id uuid primary key, status text not null default 'active', last_paid_at timestamptz, paid_count int not null default 0);

@@ -18,7 +18,7 @@ export function verifyClick(m: string, u: string, s: string) {
 /** Rewrites http(s) links to signed click-tracking redirects (skipping unsubscribe) and appends an open pixel. */
 export function trackHtml(html: string, messageId: string) {
   const out = html.replace(/href="(https?:\/\/[^"]+)"/g, (full, url: string) => {
-    if (url.includes("/u/")) return full;
+    if (url.includes("/u/") || url.startsWith(`${appUrl().replace(/\/$/, "")}/a/`)) return full;
     return `href="${appUrl()}/api/t/c?m=${messageId}&u=${encodeURIComponent(url)}&s=${sig(messageId, url)}"`;
   });
   return `${out}<img src="${appUrl()}/api/t/o?m=${messageId}&s=${openSig(messageId)}" width="1" height="1" alt="" style="display:none">`;
@@ -28,3 +28,4 @@ export function trackHtml(html: string, messageId: string) {
 export function linkify(text: string) {
   return text.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2">$2</a>');
 }
+
