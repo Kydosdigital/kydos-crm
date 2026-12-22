@@ -45,7 +45,7 @@ create function public.queue_booking_email_event() returns trigger language plpg
 declare b public.bookings%rowtype;c public.contacts%rowtype;current_mode text;owner_email text;now_at timestamptz:=clock_timestamp();k text;aud text;dest text;due timestamptz;until_at timestamptz;
 begin
  update public.booking_email_jobs j set status='cancelled' where j.workspace_id=new.workspace_id and j.contact_id=new.contact_id and j.status='pending'
- and (j.booking_id=new.booking_id or exists(select 1 from public.bookings old where old.id=j.booking_id and old.workspace_id=j.workspace_id and old.status='cancelled'));
+ and (j.booking_id=new.booking_id or exists(select 1 from public.bookings prior_booking where prior_booking.id=j.booking_id and prior_booking.workspace_id=j.workspace_id and prior_booking.status='cancelled'));
  select * into b from public.bookings where id=new.booking_id and workspace_id=new.workspace_id and contact_id=new.contact_id;
  select * into c from public.contacts where id=new.contact_id and workspace_id=new.workspace_id;
  select mode into current_mode from public.booking_email_settings where workspace_id=new.workspace_id for share;
@@ -93,10 +93,16 @@ begin
 end $$;
 create function public.record_booking_email_status(p_provider text,p_status text)
 returns boolean language plpgsql security definer set search_path=public,pg_temp as $$
+declare j public.booking_email_jobs%rowtype;
 begin
  if p_status is null or p_status not in ('delivered','bounced','complained') or nullif(p_provider,'') is null then return false;end if;
- update public.booking_email_jobs set status=p_status where provider_id=p_provider and (status='accepted' or (status='delivered' and p_status in ('bounced','complained')) or (status='bounced' and p_status='complained'));
- return found;
+ update public.booking_email_jobs set status=p_status where provider_id=p_provider and (status='accepted' or (status='delivered' and p_status in ('bounced','complained')) or (status='bounced' and p_status='complained')) returning * into j;
+ if not found then return false;end if;
+ if j.audience='attendee' and p_status in ('bounced','complained') then
+  update public.contacts set email_opt_out=true,marketing_suppressed=marketing_suppressed or p_status='complained'
+   where id=j.contact_id and workspace_id=j.workspace_id and lower(btrim(email))=j.destination;
+ end if;
+ return true;
 end $$;
 revoke all on function public.booking_email_eligible(public.booking_email_jobs),public.queue_booking_email_event(),public.claim_booking_email(uuid,text),public.preflight_booking_email(uuid,uuid,uuid),public.finish_booking_email(uuid,uuid,uuid,text,text),public.record_booking_email_status(text,text) from public,anon,authenticated;
 grant execute on function public.claim_booking_email(uuid,text),public.preflight_booking_email(uuid,uuid,uuid),public.finish_booking_email(uuid,uuid,uuid,text,text),public.record_booking_email_status(text,text) to service_role;
