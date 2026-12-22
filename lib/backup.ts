@@ -9,15 +9,20 @@ const TABLES = [
   "scheduled_sends","smart_lists","snippets","stages","tasks","tracking_numbers","workspace_members",
   "campaign_batches","campaign_batch_recipients","media_folders","media_assets","social_accounts",
   "post_media","post_destinations","publishing_jobs",
+  "marketing_action_links","marketing_action_redemptions","workspace_notifications","marketing_suppressions","marketing_policy_audit",
+  "marketing_campaign_drafts","marketing_rate_limits","marketing_dispatch_reservations","marketing_reply_events","marketing_campaign_tests",
+  "whatsapp_campaign_batches","whatsapp_campaign_recipients","marketing_email_engagement_events",
 ] as const;
-const EXCLUDED=["mail_connections","calendar_shares","meta_connect_sessions","meta_connect_candidates","social_account_credentials","meta_deletion_receipts","stripe_events"];
+const EXCLUDED=["mail_connections","calendar_shares","meta_connect_sessions","meta_connect_candidates","social_account_credentials","meta_deletion_receipts","stripe_events","marketing_worker_health"];
 const PAGE_SIZE=1000;
 const MAX_ROWS=100000;
 const REDACTED=["token","claim_token","dispatch_token","cleanup_token"];
 
 async function readTable(wsId:string,table:(typeof TABLES)[number]) {
   const db=supabaseAdmin();
-  const keys=table==="workspace_members"?["user_id"]:table==="post_media"?["post_id","asset_id"]:["id"];
+  const keys=table==="workspace_members"?["user_id"]:table==="post_media"?["post_id","asset_id"]:
+    table==="marketing_action_redemptions"?["link_id","contact_id"]:table==="marketing_suppressions"?["destination_type","destination_key"]:
+    table==="marketing_rate_limits"?["channel"]:table==="marketing_reply_events"||table==="marketing_dispatch_reservations"?["message_id"]:["id"];
   const rows:Record<string,unknown>[]=[];
   const seen=new Set<string>();
   let expected:number|null=null;
@@ -47,7 +52,7 @@ export async function exportWorkspace(wsId:string) {
   const db=supabaseAdmin();
   const {data:workspace,error}=await db.from("workspaces").select("*").eq("id",wsId).single();
   if(error || !workspace || workspace.id!==wsId) throw new Error("Backup workspace unavailable.");
-  const out:Record<string,unknown>={format_version:3,exported_at:new Date().toISOString(),workspace,excluded_tables:EXCLUDED,
+  const out:Record<string,unknown>={format_version:4,exported_at:new Date().toISOString(),workspace,excluded_tables:EXCLUDED,
     redacted_fields:REDACTED,storage_objects_included:false,atomic_snapshot:false,restore_requires_reconciliation:true};
   for(const table of TABLES) out[table]=await readTable(wsId,table);
   return out;

@@ -1,3 +1,4 @@
+import {recordMarketingWorkerResult} from "@/lib/marketingWorkerHealth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { processDueRuns } from "@/lib/automation";
 import { syncAllInboxes } from "@/lib/outlook";
@@ -14,18 +15,25 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Unauthorized", { status: 401 });
   }
-  const {data:replyEvents,error:replyError}=await supabaseAdmin().rpc("process_marketing_reply_events",{p_limit:50});
-  if(replyError) console.error("Pending reply processing unavailable");
-  const {data:engagementEvents,error:engagementError}=await supabaseAdmin().rpc("process_marketing_email_engagement",{p_limit:50});
-  if(engagementError)console.error("Pending email engagement processing unavailable");
-  const processed = await processDueRuns();
-  const scheduled = await processScheduledSends();
-  const dates = await processDateTriggers();
+  const startedAt=new Date().toISOString();
+  const marketing=await (async()=>{
+    try{
+      const {data:replyEvents,error:replyError}=await supabaseAdmin().rpc("process_marketing_reply_events",{p_limit:50});
+      const {data:engagementEvents,error:engagementError}=await supabaseAdmin().rpc("process_marketing_email_engagement",{p_limit:50});
+      if(replyError||engagementError)console.error("Pending marketing event processing unavailable");
+      const processed=await processDueRuns();
+      const scheduled=await processScheduledSends();
+      const dates=await processDateTriggers();
+      const degraded=replyError||engagementError||Number(replyEvents?.failed??0)>0||Number(engagementEvents?.failed??0)>0;
+      await recordMarketingWorkerResult("automations",startedAt,degraded?"degraded":"ok");
+      return {engagementEvents:engagementError?null:engagementEvents,replyEvents:replyError?null:replyEvents,processed,scheduled,dates};
+    }catch(error){await recordMarketingWorkerResult("automations",startedAt,"failed");throw error;}
+  })();
   const backup = await nightlyBackupIfDue();
   const synced = await syncAllInboxes();
   const reports = await weeklyReportIfDue();
   const digest = await dailyDigestIfDue();
   const agent = await agentSweep(); // no-op until ANTHROPIC_API_KEY is set and a workspace agent_mode is on
-  return Response.json({ engagementEvents:engagementError?null:engagementEvents, replyEvents:replyError ? null : replyEvents, processed, scheduled, dates, backup, synced, reports, digest, agent });
+  return Response.json({ ...marketing, backup, synced, reports, digest, agent });
 }
 

@@ -1,3 +1,4 @@
+import {recordMarketingWorkerResult} from "@/lib/marketingWorkerHealth";
 import { timingSafeEqual } from "node:crypto";
 import { processEmailPilot } from "@/lib/emailCampaignPilot";
 
@@ -7,6 +8,7 @@ export async function GET(req: Request) {
   const supplied=Buffer.from(req.headers.get("authorization") ?? "");
   const expected=Buffer.from(`Bearer ${secret ?? ""}`);
   if (!secret || supplied.length!==expected.length || !timingSafeEqual(supplied,expected)) return new Response("Unauthorized",{status:401});
-  try { return Response.json(await processEmailPilot()); }
-  catch { return Response.json({error:"Pilot sweep failed; inspect logs before retrying."},{status:500}); }
+ const startedAt=new Date().toISOString();
+ try{const result=await processEmailPilot();await recordMarketingWorkerResult("email_campaign",startedAt,result.enabled?"ok":"paused");return Response.json(result);}
+ catch{await recordMarketingWorkerResult("email_campaign",startedAt,"failed");return Response.json({error:"Campaign queue sweep failed; inspect logs before retrying."},{status:500});}
 }

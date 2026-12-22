@@ -192,3 +192,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0059_durable_email_engagement.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_email_engagement_assert.sql
+      - name: Marketing operational health and workspace isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0060_marketing_operational_health.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_health_assert.sql
