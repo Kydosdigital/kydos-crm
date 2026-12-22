@@ -21,6 +21,23 @@ export async function createPayLink(inv: { id: string; number: string; descripti
   return { url: j.url as string, sessionId: j.id as string };
 }
 
+/** An existing Checkout Session if it can still be paid, so that two clicks do not open two payable sessions. */
+export async function openSessionUrl(sessionId: string) {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) return null;
+  const r = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, { headers: { Authorization: `Bearer ${key}` } });
+  const j = await r.json();
+  return r.ok && j.status === "open" ? (j.url as string) : null;
+}
+
+/** Closes an open Checkout Session so a voided or manually settled invoice cannot be paid by card. */
+export async function expireSession(sessionId: string) {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) return;
+  // Stripe rejects sessions that are already complete or expired; there is nothing to close then.
+  await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`, { method: "POST", headers: { Authorization: `Bearer ${key}` } });
+}
+
 /** Creates a Stripe Checkout link for a monthly card subscription (retainer). The client enters their card once; Stripe then bills monthly. */
 export async function createRetainerLink(r: { id: string; description: string; amount_gbp: number; email?: string | null }) {
   const key = process.env.STRIPE_SECRET_KEY;
@@ -41,23 +58,28 @@ export async function createRetainerLink(r: { id: string; description: string; a
   const res = await fetch("https://api.stripe.com/v1/checkout/sessions", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/x-www-form-urlencoded" }, body: p });
   const j = await res.json();
   if (!res.ok) throw new Error(j?.error?.message ?? `Stripe ${res.status}`);
-  return { url: j.url as string };
+  return { url: j.url as string, sessionId: j.id as string };
 }
 
 export async function cancelStripeSubscription(subId: string) {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) return false;
   const r = await fetch(`https://api.stripe.com/v1/subscriptions/${subId}`, { method: "DELETE", headers: { Authorization: `Bearer ${key}` } });
-  return r.ok;
+  return r.ok || r.status === 404; // 404: already gone in Stripe
 }
 
 /** Verifies a Stripe-Signature header (t=...,v1=...) against STRIPE_WEBHOOK_SECRET, with a 5 minute tolerance. */
 export function verifyStripe(raw: string, header: string | null) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret || !header) return false;
-  const parts = Object.fromEntries(header.split(",").map((kv) => kv.split("=") as [string, string]));
-  if (!parts.t || !parts.v1 || Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
-  const expected = createHmac("sha256", secret).update(`${parts.t}.${raw}`).digest("hex");
-  const a = Buffer.from(parts.v1), b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  const parts = header.split(",").map((kv) => kv.split("=") as [string, string]);
+  const t = parts.find(([k]) => k === "t")?.[1];
+  if (!t || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
+  const expected = Buffer.from(createHmac("sha256", secret).update(`${t}.${raw}`).digest("hex"));
+  // Stripe sends one v1 per active secret while a secret is being rolled; any one may match.
+  return parts.some(([k, v]) => {
+    if (k !== "v1" || !v) return false;
+    const a = Buffer.from(v);
+    return a.length === expected.length && timingSafeEqual(a, expected);
+  });
 }
