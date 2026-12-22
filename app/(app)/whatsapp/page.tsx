@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/workspace";
+import { ownsSharedMetaConnection } from "@/lib/meta-workspace";
 import { listWaTemplates } from "@/lib/whatsappTemplates";
 import { removeWaTemplate, submitWaTemplate } from "../../actions";
 import { MessageCircle, Plus } from "lucide-react";
@@ -10,8 +11,9 @@ const TONE = { APPROVED: "success", PENDING: "warning", REJECTED: "danger", PAUS
 
 export default async function WhatsApp({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
   const { msg, error } = await searchParams;
-  const { ws } = await requireAdmin();
-  const res = await listWaTemplates(ws.id);
+  const {ws}=await requireAdmin();
+  if (!ownsSharedMetaConnection(ws.id)) return <Page><PageHeader title="WhatsApp templates"/><Alert tone="warning">WhatsApp is not assigned to this workspace.</Alert></Page>;
+  const res = await listWaTemplates();
   return (
     <Page>
       <PageHeader title="WhatsApp templates" description="WhatsApp only lets you start a conversation with an approved template. Write one, send it to Meta for approval, then use it in campaigns and automations." />
@@ -26,12 +28,13 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex flex-wrap items-center gap-2"><b className="font-mono text-[13px] font-semibold text-ink">{t.name}</b><Badge tone={TONE[t.status as keyof typeof TONE] ?? "neutral"} dot>{t.status.toLowerCase()}</Badge><Badge tone="outline">{t.category.toLowerCase()}</Badge><span className="text-xs text-muted">{t.language}</span></span>
                 <span className="flex items-center gap-0.5">
-                  {t.status === "APPROVED" && <CopyButton text={`send_whatsapp: ${t.name} | {{first_name}}`} label="Copy automation step" />}
+                  {t.status === "APPROVED" && <CopyButton text={`send_whatsapp: ${t.name}@${t.language}${[...new Set(t.body.match(/\{\{\d+\}\}/g)??[])].map((_,i)=>` | ${i===0?"{{first_name}}":`{{field_${i+1}}}`}`).join("")}`} label="Copy automation step" />}
                   <form action={removeWaTemplate}><input type="hidden" name="name" value={t.name} /><button className="btn btn-danger btn-sm">Delete</button></form>
                 </span>
               </div>
               <p className="mt-2.5 whitespace-pre-wrap leading-relaxed text-ink-2">{t.body}</p>
               {t.footer && <p className="mt-1.5 text-xs text-muted">{t.footer}</p>}
+              {t.buttons.length>0 && <p className="mt-2 text-xs text-muted">Buttons: {t.buttons.join(" / ")}</p>}
               {t.reason && <p className="alert alert-danger mt-3 !py-2 !text-xs">Rejected: {t.reason.toLowerCase().replace(/_/g, " ")}</p>}
             </div>
           ))}
@@ -47,6 +50,7 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
             <Field label="Message" hint="Use {{1}}, {{2}} for personal details. In the CRM, variables fill in order, so {{1}} is usually the first name."><textarea name="body" required rows={5} placeholder="Hi {{1}}, a reminder that your appointment is on {{2}}. Reply here if you need to change it." className="textarea" /></Field>
             <Field label="Example values" hint="One per variable, comma separated. Meta uses these to review the template."><input name="examples" placeholder="Sam, Friday at 2pm" className="input" /></Field>
             <Field label="Footer (optional)"><input name="footer" placeholder="Kydos Digital" maxLength={60} className="input" /></Field>
+            <Field label="Quick reply buttons (optional)" hint="One label per line, up to three, 25 characters each."><textarea name="quick_replies" rows={3} className="textarea" /></Field>
             <button className="btn btn-primary">Submit to Meta</button>
           </form>
         </Card>
@@ -54,3 +58,4 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
     </Page>
   );
 }
+

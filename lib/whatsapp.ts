@@ -1,64 +1,56 @@
-import { ownsMetaConnection } from "./meta-connection";
+import {reserveMarketingDispatch,marketingMessageFields,type MarketingMode,type CampaignAttribution} from "./marketingProtection";
+import { ownsSharedMetaConnection } from "./meta-workspace";
 import { supabaseAdmin } from "./supabase/admin";
+import { templateComponents, validTemplateIdentity, withinWhatsAppWindow } from "./whatsappPolicy";
 
-type C = { id: string; first_name: string | null; phone: string | null; sms_opt_out: boolean };
+import { approvedWaTemplate } from "./whatsappTemplates";
+
+type C = { id: string; first_name: string | null; phone: string | null; sms_opt_out: boolean; whatsapp_opt_out?:boolean|null };
 type Ws = { id: string };
-
+type Attribution = {runId:string;stepPosition:number};
 const GRAPH = "https://graph.facebook.com/v23.0";
 
-/** Sends a WhatsApp template message through the Meta Cloud API and logs it. vars fill {{1}}, {{2}}... in order. */
-export async function sendWhatsAppTemplate(ws: Ws, c: C, template: string, vars: string[], lang = "en_GB") {
-  if (!ownsMetaConnection(ws.id)) return { ok: false as const, error: "WhatsApp Business is not connected to this workspace." };
-  const base = { workspace_id: ws.id, contact_id: c.id, channel: "whatsapp", direction: "out", subject: template, body: `[template ${template}] ${vars.join(" | ")}` };
+async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<string,unknown> | (()=>Promise<Record<string,unknown>>), freeText: boolean, attribution?: Attribution, marketingMode?:MarketingMode,campaign?:CampaignAttribution) {
   const db = supabaseAdmin();
-  const token = process.env.WHATSAPP_TOKEN;
-  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  let record: string | undefined;
   try {
-    if (!c.phone || c.sms_opt_out) throw new Error(c.phone ? "Contact opted out" : "No phone number");
-    if (!token || !phoneId) throw new Error("WhatsApp is not configured (WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID)");
+    const token = process.env.WHATSAPP_TOKEN, phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+    if (!token || !phoneId) throw new Error("WhatsApp is not configured");
+    if (!ownsSharedMetaConnection(ws.id)) throw new Error("WhatsApp number is not assigned to this workspace");
+    const {data: current,error: contactError} = await db.from("contacts").select("phone,sms_opt_out,whatsapp_opt_out").eq("workspace_id",ws.id).eq("id",c.id).maybeSingle();
+    if(contactError||!current||!current.phone||current.phone!==c.phone||(current.whatsapp_opt_out??current.sms_opt_out)) throw new Error("Contact unavailable or opted out");
+    if(freeText){
+      const {data:last,error}=await db.from("messages").select("provider_received_at").eq("workspace_id",ws.id).eq("contact_id",c.id).eq("channel","whatsapp").eq("direction","in").not("provider_received_at","is",null).order("provider_received_at",{ascending:false}).limit(1).maybeSingle();
+      if(error||!withinWhatsAppWindow(last?.provider_received_at)) throw new Error("24-hour reply window closed; use an approved template");
+    }
+    const requestPayload=typeof payload==="function"?await payload():payload;
+    const {data:row,error:recordError}=await db.from("messages").insert({workspace_id:ws.id,contact_id:c.id,channel:"whatsapp",direction:"out",...base,status:"queued",...marketingMessageFields(marketingMode,campaign),...(attribution?{automation_run_id:attribution.runId,automation_step_position:attribution.stepPosition}:{})}).select("id").single();
+    if(recordError||!row) throw new Error("Message audit record unavailable");
+    record=row.id;
+    if(marketingMode){const permit=await reserveMarketingDispatch(ws.id,c.id,row.id,"whatsapp",current.phone,marketingMode);
+      if(permit!=="allowed"){await db.from("messages").update({status:"failed",error:`Marketing dispatch ${permit}; provider not called`}).eq("workspace_id",ws.id).eq("id",record);return {ok:false as const,error:permit};}
+    }
     const r = await fetch(`${GRAPH}/${phoneId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        to: c.phone.replace(/^\+/, ""),
-        type: "template",
-        template: {
-          name: template,
-          language: { code: lang },
-          components: vars.length ? [{ type: "body", parameters: vars.map((v) => ({ type: "text", text: v })) }] : [],
-        },
-      }),
+      method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
+      body:JSON.stringify({messaging_product:"whatsapp",to:current.phone.replace(/^\+/,""),...requestPayload}),
     });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j?.error?.message ?? `WhatsApp ${r.status}`);
-    await db.from("messages").insert({ ...base, status: "sent", provider_id: j.messages?.[0]?.id });
-    return { ok: true as const };
-  } catch (e) {
-    await db.from("messages").insert({ ...base, status: "failed", error: String(e) });
-    return { ok: false as const, error: String(e) };
+    const j=await r.json();
+    if(!r.ok) throw new Error(j?.error?.message??`WhatsApp ${r.status}`);
+    const id=j.messages?.[0]?.id;
+    if(typeof id!=="string"||!id) throw new Error("Provider acknowledgement uncertain; do not automatically retry");
+    const {error:receiptError}=await db.from("messages").update({status:"sent",provider_id:id}).eq("workspace_id",ws.id).eq("id",record);
+    if(receiptError) throw new Error("Provider accepted but receipt could not be saved; do not automatically retry");
+    return {ok:true as const,providerId:id};
+  } catch(e){
+    if(record) await db.from("messages").update({status:"failed",error:String(e)}).eq("workspace_id",ws.id).eq("id",record);
+    return {ok:false as const,error:String(e)};
   }
 }
 
-/** Free-text reply, only valid inside the 24 hour window after the contact last messaged you. */
-export async function sendWhatsAppText(ws: Ws, c: C, text: string) {
-  if (!ownsMetaConnection(ws.id)) return { ok: false as const, error: "WhatsApp Business is not connected to this workspace." };
-  const base = { workspace_id: ws.id, contact_id: c.id, channel: "whatsapp", direction: "out", body: text };
-  const db = supabaseAdmin();
-  try {
-    if (!c.phone || c.sms_opt_out) throw new Error(c.phone ? "Contact opted out" : "No phone number");
-    if (!process.env.WHATSAPP_TOKEN || !process.env.WHATSAPP_PHONE_NUMBER_ID) throw new Error("WhatsApp Business is not configured.");
-    const r = await fetch(`${GRAPH}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ messaging_product: "whatsapp", to: c.phone.replace(/^\+/, ""), type: "text", text: { body: text } }),
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j?.error?.message ?? `WhatsApp ${r.status}`);
-    await db.from("messages").insert({ ...base, status: "sent", provider_id: j.messages?.[0]?.id });
-    return { ok: true as const };
-  } catch (e) {
-    await db.from("messages").insert({ ...base, status: "failed", error: String(e) });
-    return { ok: false as const, error: String(e) };
-  }
+export async function sendWhatsAppTemplate(ws: Ws,c: C,template:string,vars:string[],lang="en_GB",attribution?:Attribution,marketingMode?:MarketingMode,campaign?:CampaignAttribution){
+  if(!validTemplateIdentity(template,lang)) return {ok:false as const,error:"Invalid WhatsApp template name or language"};
+  return send(ws,c,{subject:template,body:`[template ${template}] ${vars.join(" | ")}`},async()=>({type:"template",template:{name:template,language:{code:lang},components:templateComponents(await approvedWaTemplate(template,lang),vars)}}),false,attribution,marketingMode,campaign);
+}
+export async function sendWhatsAppText(ws:Ws,c:C,text:string,marketingMode?:MarketingMode){
+  return send(ws,c,{body:text},{type:"text",text:{body:text}},true,undefined,marketingMode);
 }

@@ -1,5 +1,5 @@
 import { fireTrigger } from "./automation";
-import { ownsMetaConnection } from "./meta-connection";
+import { ownsSharedMetaConnection } from "./meta-workspace";
 import { supabaseAdmin } from "./supabase/admin";
 
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -35,7 +35,7 @@ export async function receiveSocialDM(wsId: string, channel: SocialChannel, send
  * Safe to run repeatedly: messages already stored (matched by Meta message id) are skipped.
  */
 export async function syncSocialInbox(wsId: string) {
-  if (!ownsMetaConnection(wsId)) return { imported: 0, error: "Facebook and Instagram are not connected to this workspace." };
+  if (!ownsSharedMetaConnection(wsId)) return { imported: 0, error: "Facebook and Instagram are not connected to this workspace." };
   const token = process.env.META_PAGE_TOKEN;
   const pageId = process.env.META_PAGE_ID;
   if (!token || !pageId) return { imported: 0, error: "Facebook Page is not configured." };
@@ -64,9 +64,9 @@ export async function syncSocialInbox(wsId: string) {
   } catch (e) { return { imported, error: String(e) }; }
 }
 
-/** Replies to a Messenger or Instagram contact within Meta's standard messaging window. */
+/** Replies to a Messenger/Instagram contact under Meta's human-agent messaging policy. */
 export async function sendSocialDM(wsId: string, c: { id: string; custom: Record<string, unknown> | null }, channel: SocialChannel, body: string) {
-  if (!ownsMetaConnection(wsId)) return { ok: false as const, error: "Facebook and Instagram are not connected to this workspace." };
+  if (!ownsSharedMetaConnection(wsId)) return { ok: false as const, error: "Facebook and Instagram are not connected to this workspace." };
   const db = supabaseAdmin();
   const base = { workspace_id: wsId, contact_id: c.id, channel, direction: "out", body };
   try {
@@ -77,7 +77,7 @@ export async function sendSocialDM(wsId: string, c: { id: string; custom: Record
     if (!pageId || (channel === "instagram" && !process.env.META_INSTAGRAM_ACCOUNT_ID)) throw new Error("This Meta account is not configured.");
     const r = await fetch(`${GRAPH}/${pageId}/messages`, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.META_PAGE_TOKEN}` },
-      body: JSON.stringify({ recipient: { id: String(rid) }, message: { text: body }, messaging_type: "RESPONSE" }),
+      body: JSON.stringify({ recipient: { id: String(rid) }, message: { text: body }, messaging_type: "MESSAGE_TAG", tag: "HUMAN_AGENT" }),
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j?.error?.message ?? `Meta ${r.status}`);

@@ -1,5 +1,6 @@
 import { LogOut } from "lucide-react";
 import { getWorkspaces, currentRole } from "@/lib/workspace";
+import {supabaseAdmin} from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 import { ConfirmHost } from "@/components/shell/confirm-host";
 import { ToastHost } from "@/components/shell/toast-host";
@@ -10,6 +11,7 @@ import { SidebarNav } from "@/components/shell/sidebar-nav";
 import { WorkspaceSelect } from "@/components/shell/workspace-select";
 import { CommandMenu } from "@/components/shell/command-menu";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
+import { ResponsiveSidebar } from "@/components/shell/responsive-sidebar";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { all, active } = await getWorkspaces();
@@ -28,13 +30,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     counts["/inbox"] = new Set((msgs.data ?? []).map((m) => m.contact_id)).size;
     counts["/tasks"] = tasks.count ?? 0;
     counts["/agent"] = drafts.count ?? 0;
+    if(role==="owner"||role==="admin"){const {count}=await supabaseAdmin().from("workspace_notifications").select("id",{count:"exact",head:true}).eq("workspace_id",active.id).is("reviewed_at",null);counts["/notifications"]=count??0;}
   }
   const CLIENT_PAGES = ["/contacts", "/pipeline", "/reports", "/calendar", "/tasks"];
-  const hidden = role === "client" ? NAV.flatMap((g) => g.items.map((i) => i.href)).filter((h) => !CLIENT_PAGES.includes(h)) : role === "member" ? ["/team", "/settings", "/usage", "/integrations"] : [];
+  const hidden = role === "client" ? NAV.flatMap((g) => g.items.map((i) => i.href)).filter((h) => !CLIENT_PAGES.includes(h)) : role === "member" ? ["/team", "/settings", "/usage", "/integrations", "/notifications", "/marketing-protection"] : [];
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen flex-col md:flex-row">
       <a href="#main" className="btn btn-primary sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50">Skip to content</a>
-      <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-side-bg text-side-ink">
+      <ResponsiveSidebar brand={<KydosWordmark className="text-side-ink" />}>
         <div className="flex flex-col gap-3 px-3 pb-3 pt-4">
           <KydosWordmark className="px-1.5 text-side-ink" />
           <form action={switchWorkspace}>
@@ -55,10 +58,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </form>
           <ThemeToggle />
         </div>
-      </aside>
+      </ResponsiveSidebar>
       <ConfirmHost />
       <ToastHost />
       <main id="main" className="min-w-0 flex-1">{children}</main>
     </div>
   );
 }
+

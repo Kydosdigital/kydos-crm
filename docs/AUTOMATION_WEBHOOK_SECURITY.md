@@ -1,0 +1,5 @@
+# Outbound automation webhook release guard
+
+The prior regex and default redirect-following fetch have been replaced with a fail-closed HTTPS sender. The platform operator must supply exact permitted DNS hostnames in AUTOMATION_WEBHOOK_ALLOWED_HOSTS; empty values disable outbound automation webhooks. The sender resolves IPv4 A records, refuses mixed/private/special-use records, pins the verified IP for its TLS connection, verifies the original hostname and does not follow redirects. No response body is buffered. The existing signature is preserved. A timeout or uncertain outcome remains failed for manual review, with no automatic replay.
+
+Compatibility decision: IPv6-only targets, explicit IPs, nonstandard ports, redirects and destinations not in the allowlist are unsupported. This is an intentional restrictive pilot policy. Review existing webhook destinations and data-processing obligations before enabling them; the payload contains contact data. A per-workspace approved destination configuration and egress/network firewall controls remain desirable for broader multi-tenant production. No live outbound request was performed as part of testing.

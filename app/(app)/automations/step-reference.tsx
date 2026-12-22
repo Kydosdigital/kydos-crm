@@ -4,8 +4,9 @@ import { BookText } from "lucide-react";
 const GROUPS: [string, [string, string][]][] = [
   ["Messages", [
     ["send_email: Subject | Body", "Branded email"],
+    ["send_email_template: Saved template name", "Use a saved reusable email (exact unique name)"],
     ["send_sms: Body", "Text message"],
-    ["send_whatsapp: template_name | first_name tag | other variables", "Approved Meta template"],
+    ["send_whatsapp: template_name@en_GB | first_name tag | other variables", "Approved Meta template"],
     ["notify: Subject | Body", "Emails you"],
     ["webhook: https://url", "Signed POST"],
   ]],
@@ -26,9 +27,9 @@ const GROUPS: [string, [string, string][]][] = [
   ["CRM actions", [
     ["add_tag: x", "Add a tag"],
     ["remove_tag: x", "Remove a tag"],
-    ["create_task: title", "Add a task"],
-    ["move_stage: Stage name", "Move the opportunity"],
-    ["create_opportunity: Title | value | Stage", "New pipeline card"],
+    ["create_task: title | due hours | contact_owner", "Add due task, optionally assign contact owner"],
+    ["move_stage: Stage name | Pipeline name", "Move the opportunity"],
+    ["create_opportunity: Title | value | Stage | Pipeline name", "New pipeline card"],
     ["assign_owner: teammate@email.com", "Or round_robin"],
     ["set_field: key = value", "Set a custom field"],
     ["enrol: Other automation name", "Start another automation"],
@@ -54,7 +55,7 @@ export function StepReference({ open }: { open?: boolean }) {
       </div>
       <div className="mt-4 flex flex-col gap-2 border-t border-line pt-3 text-xs leading-relaxed text-muted">
         <p><b className="font-semibold text-ink-2">Conditions:</b> replied, opened, clicked, failed, tag:x, stage:Name, field:key=value, booked, booking_active, no_show, attended (prefix ! to negate).</p>
-        <p><b className="font-semibold text-ink-2">Merge tags</b> (double curly braces around the name): first_name, review_link, booking_link, booking_date, booking_time, feedback_link, business and any custom field key. Use <code>{"{{first_name}}"}</code>.</p>
+        <p><b className="font-semibold text-ink-2">Merge tags</b> (double curly braces around the name): first_name, review_link, booking_link, booking_date, booking_time, feedback_link, business and any custom field key. Use <code>{"{{first_name}}"}</code>. Add a fallback using <code>{"{{greeting_name:-there}}"}</code>.</p>
       </div>
     </details>
   );

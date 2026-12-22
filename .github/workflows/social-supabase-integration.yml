@@ -1,0 +1,52 @@
+name: Social Studio local Supabase integration
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261221*.sql'
+      - 'tests/integration/social-storage.mjs'
+      - 'tests/sql/social_supabase_fixture.sql'
+      - '.github/workflows/social-supabase-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-storage-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.7.0
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Start an isolated local Supabase stack
+        run: |
+          mkdir -p "$RUNNER_TEMP/social-supabase"
+          cd "$RUNNER_TEMP/social-supabase"
+          supabase init --agent no
+          supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+      - name: Apply only synthetic fixture and Social Studio migrations
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/social-supabase"
+          supabase status -o env > "$RUNNER_TEMP/social-supabase.env"
+          set -a
+          source "$RUNNER_TEMP/social-supabase.env"
+          set +a
+          node -e 'if (!["127.0.0.1","localhost"].includes(new URL(process.env.DB_URL).hostname)) process.exit(1)'
+          cd "$GITHUB_WORKSPACE"
+          cat tests/sql/social_supabase_fixture.sql \
+            supabase/migrations/20261221120000_media_foundation.sql \
+            supabase/migrations/20261221130000_social_publishing_foundation.sql \
+            supabase/migrations/20261221140000_atomic_post_media.sql \
+            | psql "$DB_URL" -v ON_ERROR_STOP=1
+          LOCAL_SUPABASE_URL="$API_URL" LOCAL_SUPABASE_ANON_KEY="$ANON_KEY" LOCAL_SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" node tests/integration/social-storage.mjs
+      - name: Stop local stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/social-supabase" && supabase stop --no-backup

@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { ownsMetaConnection } from "./meta-connection";
+import { ownsSharedMetaConnection } from "./meta-workspace";
 import { supabaseAdmin } from "./supabase/admin";
 
 const sha = (v: string) => createHash("sha256").update(v.trim().toLowerCase()).digest("hex");
@@ -9,7 +9,7 @@ const sha = (v: string) => createHash("sha256").update(v.trim().toLowerCase()).d
  * Needs workspaces.meta_dataset_id (Settings) and META_CAPI_TOKEN (falls back to META_PAGE_TOKEN). No-op until both exist.
  */
 export async function sendMetaEvent(workspaceId: string, contactId: string, eventName: "Lead" | "Schedule" | "Purchase" | "Contact", value?: number) {
-  if (!ownsMetaConnection(workspaceId)) return;
+  if (!ownsSharedMetaConnection(workspaceId)) return;
   try {
     const token = process.env.META_CAPI_TOKEN ?? process.env.META_PAGE_TOKEN;
     if (!token) return;

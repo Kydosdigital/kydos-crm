@@ -1,5 +1,5 @@
 import {
-  Activity, Clock3, BarChart3, BookOpen, Bot, CalendarDays, CheckSquare, FileSignature, FileText, FormInput, Gauge, Inbox, KanbanSquare,
+  Activity, Bell, ShieldCheck, Clock3, BarChart3, BookOpen, Bot, CalendarDays, CheckSquare, FileSignature, FileText, FormInput, Gauge, Inbox, KanbanSquare,
   LineChart, ListFilter, Megaphone, Plug, Receipt, Repeat, Settings, TextQuote, Users, UsersRound, Workflow, LayoutTemplate, MessageCircle, PhoneCall,
   type LucideIcon,
 } from "lucide-react";
@@ -13,6 +13,7 @@ export const NAV: NavGroup[] = [
     label: null,
     items: [
       { href: "/inbox", label: "Inbox", icon: Inbox, keywords: "messages conversations replies" },
+      { href: "/notifications", label: "Notifications", icon: Bell, keywords: "alerts owner follow up" },
       { href: "/tasks", label: "Tasks", icon: CheckSquare, keywords: "to do follow up" },
       { href: "/morning", label: "Morning actions", icon: Clock3, keywords: "daily dashboard urgent leads tasks missed calls approvals invoices" },
     ],
@@ -29,11 +30,20 @@ export const NAV: NavGroup[] = [
     label: "Engage",
     items: [
       { href: "/broadcast", label: "Campaigns", icon: Megaphone, keywords: "bulk email sms whatsapp broadcast" },
+      { href: "/marketing-protection", label: "Marketing protection", icon: ShieldCheck, keywords: "suppression consent test contacts exclusion" },
       { href: "/templates", label: "Templates", icon: LayoutTemplate, keywords: "email templates" },
       { href: "/call-tracking", label: "Call tracking", icon: PhoneCall, keywords: "phone numbers campaign source calls" },
       { href: "/whatsapp", label: "WhatsApp templates", icon: MessageCircle, keywords: "whatsapp meta approved template" },
       { href: "/snippets", label: "Snippets", icon: TextQuote, keywords: "canned replies" },
-      { href: "/calendar", label: "Content calendar", icon: CalendarDays, keywords: "social posts approval" },
+
+    ],
+  },
+  {
+    label: "Social Studio",
+    items: [
+      { href: "/calendar", label: "Social Planner", icon: CalendarDays, keywords: "social posts approval" },
+      { href: "/media", label: "Media library", icon: FileText, keywords: "storage upload images videos" },
+      { href: "/social-accounts", label: "Social accounts", icon: Plug, keywords: "facebook instagram linkedin publishing connections" },
     ],
   },
   {
@@ -75,3 +85,4 @@ export const NAV: NavGroup[] = [
 export const EXTRA_COMMANDS: NavItem[] = [
   { href: "/contacts/import", label: "Import contacts from CSV", icon: FileText, keywords: "upload gohighlevel" },
 ];
+
