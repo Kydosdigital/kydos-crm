@@ -18,3 +18,9 @@ test("unsigned pixel ignores event, signed pixel stores with empty-user-agent ma
  const h=setup("o",false);assert.equal((await h.api(new Request(`https://crm.invalid/api/t/o?m=${msg}&s=bad`))).status,200);assert.equal(h.calls.length,0);
  const h2=setup("o");const res=await h2.api(new Request(`https://crm.invalid/api/t/o?m=${msg}&s=sig`));assert.equal(res.headers.get("content-type"),"image/gif");assert.equal(h2.calls[0].args.p_machine_hint,true);assert.equal(h2.calls[0].args.p_kind,"opened");
 });
+test("UTM redirect preserves workflow's original link signal and rejects a different origin",async()=>{
+ const target="https://example.invalid/book",dest=target+"?utm_source=kydos_crm";
+ const h=setup("c");const res=await h.api(new Request(`https://crm.invalid/api/t/c?m=${msg}&u=${encodeURIComponent(target)}&d=${encodeURIComponent(dest)}&s=sig`));
+ assert.equal(res.status,302);assert.equal(res.headers.get("location"),dest);assert.equal(h.calls[0].args.p_url,target);
+ const foreign=setup("c");assert.equal((await foreign.api(new Request(`https://crm.invalid/api/t/c?m=${msg}&u=${encodeURIComponent(target)}&d=https://foreign.invalid/book&s=sig`))).status,404);assert.equal(foreign.calls.length,0);
+});

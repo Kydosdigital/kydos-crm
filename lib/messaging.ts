@@ -70,7 +70,7 @@ async function log(row: Record<string, unknown>) {
   await supabaseAdmin().from("messages").insert(row);
 }
 
-export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; marketingMode?:MarketingMode; campaign?:CampaignAttribution; automation?: {runId:string;stepPosition:number} }) {
+export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; marketingMode?:MarketingMode; campaign?:CampaignAttribution; automation?: {runId:string;stepPosition:number;workflowId?:string} }) {
   const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body,...marketingMessageFields(options?.marketingMode,options?.campaign),...(options?.automation?{automation_run_id:options.automation.runId,automation_step_position:options.automation.stepPosition}:{}) };
   if (!c.email || c.email_opt_out) {
     await log({ ...base, status: "failed", error: c.email ? "Contact opted out" : "No email address" });
@@ -102,11 +102,12 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
         return {ok:false as const,error:permit};
       }
     }
+    const attribution=options?.marketingMode==="live"?(options.campaign?{website:ws.website_url,campaign:"campaign_"+options.campaign.draftId}:options.automation?.workflowId?{website:ws.website_url,campaign:"workflow_"+options.automation.workflowId,content:"step_"+(options.automation.stepPosition+1)}:undefined):undefined;
     const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
       from: ws.email_from,
       to: c.email,
       subject,
-      html: row ? trackHtml(html, row.id) : html,
+      html: row ? trackHtml(html, row.id,attribution) : html,
       text: brandText(ws, renderedBody, unsub),
       ...(ws.reply_to ? { replyTo: ws.reply_to } : {}),
       headers: { "List-Unsubscribe": `<${appUrl()}/api/unsubscribe/${c.id}?t=${unsubToken(c.id)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },

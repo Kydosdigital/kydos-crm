@@ -278,7 +278,7 @@ async function advance(run: Run) {
         subject=template.subject;body=template.body;
       }
       await assertClaim(run);
-      requireAccepted(await sendEmail(ws,contact,render(subject,contact),render(body,contact),{requireReceipt:true,marketingMode,automation:{runId:run.id,stepPosition:run.step_position}}),"Email");
+      requireAccepted(await sendEmail(ws,contact,render(subject,contact),render(body,contact),{requireReceipt:true,marketingMode,automation:{runId:run.id,stepPosition:run.step_position,workflowId:run.automation_id}}),"Email");
       break;
     }
     case "send_sms":

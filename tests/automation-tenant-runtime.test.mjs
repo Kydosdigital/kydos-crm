@@ -185,7 +185,7 @@ test("saved template is loaded in correct tenant and email has run attribution",
  await h.processDueRuns();
  assert.equal(h.sends.length,1);
  assert.equal(h.sends[0][2],"Saved subject");assert.equal(h.sends[0][3],"Saved body");
- assert.deepEqual(h.sends[0][4],{requireReceipt:true,marketingMode:"live",automation:{runId:"run-a",stepPosition:0}});
+ assert.deepEqual(h.sends[0][4],{requireReceipt:true,marketingMode:"live",automation:{runId:"run-a",stepPosition:0,workflowId:"auto-a"}});
  assert.ok(has(h.queries.find(q=>q.table==="email_templates"),"workspace_id","a"));
 });
 test("missing saved template never sends",async()=>{
