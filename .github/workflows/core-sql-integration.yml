@@ -96,3 +96,24 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0045_agent_draft_dispatch.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/agent_draft_dispatch_assert.sql
+      - name: Competing draft approvals acquire only one claim
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "insert into public.agent_drafts(id,workspace_id,contact_id,channel,body) values('91000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','email','Synthetic concurrency fixture');"
+          args="'10000000-0000-0000-0000-000000000001','91000000-0000-0000-0000-000000000001'"
+          PGAPPNAME=draft-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "begin; set local role service_role; select count(*) from public.claim_agent_draft($args); select pg_sleep(6); commit;" > /tmp/draft-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='draft-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(PGAPPNAME=draft-worker-two psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select count(*) from public.claim_agent_draft($args);")
+          test "$second" = 0
+          wait "$first"
+          grep -qx 1 /tmp/draft-one.txt
+          echo AGENT_DRAFT_CONCURRENT_CLAIM_PASS
