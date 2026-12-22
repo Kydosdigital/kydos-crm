@@ -1,3 +1,4 @@
+import { ContactBilling } from "@/components/billing/contact-billing";
 import { notFound } from "next/navigation";
 import { requireWorkspace, currentRole } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -201,6 +202,8 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               </div>
             </div>
           )}
+
+          <ContactBilling contactId={c.id} wsId={ws.id} />
 
           <div className="card p-4">
             <CardTitle icon={Tag}>Tags</CardTitle>

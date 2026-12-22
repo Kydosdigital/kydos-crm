@@ -50,12 +50,24 @@ test("new deals only accept a stage from the active workspace", () => {
 });
 
 test("records loaded before sending a message are scoped to the active workspace", () => {
-  for (const name of ["sendInvoice", "sendRetainerLink", "sendProposal"]) {
+  for (const name of ["sendRetainerLink", "sendProposal"]) {
     const fn = src.match(new RegExp(`export async function ${name}[\\s\\S]*?\\n\\}`))[0];
     const reads = fn.match(/\.from\("(?:invoices|retainers|proposals|contacts)"\)\.select\([^;]*;/g) ?? [];
     assert.ok(reads.length >= 2, `${name} should load its record and the contact`);
     for (const r of reads) assert.ok(scoped(r), `${name}: ${r}`);
   }
+});
+
+test("sending an invoice loads its records and writes within the active workspace", () => {
+  // Invoice sending moved to lib/accounting.ts with the accounting rework (#103).
+  const acct = readFileSync(new URL("../lib/accounting.ts", import.meta.url), "utf8");
+  const fn = acct.match(/export async function sendDocument[\s\S]*?\n\}/)[0];
+  const reads = fn.match(/\.from\("(?:invoices|contacts)"\)\.select\([^;]*;/g) ?? [];
+  assert.ok(reads.length >= 2, "sendDocument should load the invoice and the contact");
+  for (const r of reads) assert.ok(scoped(r), r);
+  const writes = fn.match(/\.from\("invoices"\)\.update\([^;]*;/g) ?? [];
+  assert.ok(writes.length >= 1);
+  for (const w of writes) assert.ok(scoped(w), w);
 });
 
 test("approving an agent draft checks the draft belongs to the active workspace", () => {

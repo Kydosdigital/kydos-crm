@@ -27,13 +27,24 @@ test("the inbox composer returns failures to the inbox and shows them", () => {
   assert.match(inbox, /\{error && <Alert tone="danger">\{error\}<\/Alert>\}/);
 });
 
-for (const name of ["sendInvoice", "sendRetainerLink", "sendProposal"]) {
+for (const name of ["sendRetainerLink", "sendProposal"]) {
   test(`${name} only marks success when the email was accepted`, () => {
     const f = fn(name);
     assert.match(f, /if \(!(?:r|sent)\.ok\) redirect\(/);
     assert.doesNotMatch(f, /\) return;/, "no silent returns");
   });
 }
+
+test("emailing an invoice only marks success when the email was accepted", () => {
+  // Invoice sending moved out of app/actions.ts with the accounting rework (#103).
+  const f = read("app/(app)/invoices/actions.ts").match(/export async function emailDocument\([\s\S]*?\n\}/);
+  assert.ok(f, "emailDocument must exist");
+  assert.match(f[0], /if \(!r\.ok\) fail\(/);
+  assert.match(f[0], /done\(/);
+  assert.doesNotMatch(f[0], /\) return;/, "no silent returns");
+  const send = read("lib/accounting.ts").match(/export async function sendDocument\([\s\S]*?\n\}/)[0];
+  assert.match(send, /if \(!r\.ok\) return \{ ok: false/, "a refused email must not mark the invoice sent");
+});
 
 test("approving an agent draft surfaces a failed send", () => {
   assert.match(fn("approveDraft"), /const r = await sendDraft\([\s\S]*?if \(!r\.ok\) redirect\("\/agent\?error="/);

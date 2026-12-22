@@ -4,7 +4,7 @@ import { supabaseAdmin } from "./supabase/admin";
 // Provider credentials, transient OAuth state and public link secrets are excluded.
 const TABLES = [
   "activity_log","agent_drafts","automation_runs","automation_steps","automations","bookings",
-  "call_logs","contacts","content_posts","custom_fields","email_templates","hosted_forms","invoices",
+  "call_logs","contacts","content_posts","custom_fields","email_templates","hosted_forms","invoices","payments","recurring_invoices","products","billing_settings",
   "knowledge_items","message_events","messages","notes","opportunities","pipelines","proposals","retainers",
   "scheduled_sends","smart_lists","snippets","stages","tasks","tracking_numbers","workspace_members",
   "campaign_batches","campaign_batch_recipients","media_folders","media_assets","social_accounts",
