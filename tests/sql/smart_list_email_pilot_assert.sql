@@ -44,7 +44,8 @@ begin
   update smart_lists set filter=f where id=l;
   changed:=enqueue_pilot_email_list_campaign(w,gen_random_uuid(),l,'Subject','Body',null);
   delete from smart_lists where id=l;
-  if prepare_due_pilot_email_campaign(w)<>changed or not exists(select 1 from campaign_batches where id=changed and status='cancelled') then raise exception 'deleted list did not fail closed'; end if;
+  if prepare_due_pilot_email_campaign(w) is distinct from changed then raise exception 'wrong deleted-list batch prepared'; end if;
+  if not exists(select 1 from campaign_batches where id=changed and status='cancelled') then raise exception 'deleted list did not fail closed'; end if;
   if exists(select 1 from campaign_batch_recipients where batch_id=changed) then raise exception 'deleted list recipients created'; end if;
   insert into smart_lists values(l,w,'Invalid','{"state":"active"}');
   begin
@@ -59,7 +60,8 @@ begin
   update smart_lists set filter='{"tags_all":["oversize-fixture"]}' where id=l;
   insert into contacts(workspace_id,tags,email) select w,array['oversize-fixture'],'over'||i||'@example.invalid' from generate_series(1,10001) i;
   changed:=enqueue_pilot_email_list_campaign(w,gen_random_uuid(),l,'Oversize','Body',null);
-  if prepare_due_pilot_email_campaign(w)<>changed or not exists(select 1 from campaign_batches where id=changed and status='cancelled') then raise exception 'oversized list did not fail closed'; end if;
+  if prepare_due_pilot_email_campaign(w) is distinct from changed then raise exception 'wrong oversized batch prepared'; end if;
+  if not exists(select 1 from campaign_batches where id=changed and status='cancelled') then raise exception 'oversized list did not fail closed'; end if;
   if exists(select 1 from campaign_batch_recipients where batch_id=changed) then raise exception 'partial oversized queue persisted'; end if;
 end $test$;
 select 'SMART_LIST_EMAIL_PILOT_SQL_PASS';
