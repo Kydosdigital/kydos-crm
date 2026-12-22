@@ -10,6 +10,8 @@ export default function ImportForm(){
  async function preview(){
   const form=formRef.current;
   if(!form||!form.reportValidity())return;
+  const file=new FormData(form).get("file");
+  if(file instanceof File && file.size>750_000){setReview({created:0,merged:0,skipped:0,issues:[],emailConsent:0,whatsappConsent:0,error:"Choose a CSV file up to 750 KB."});return;}
   const version=revision.current;
   setBusy(true);setReview(null);
   try{const result=await previewContactImport(new FormData(form));if(version===revision.current)setReview(result);}
@@ -18,7 +20,7 @@ export default function ImportForm(){
  }
  return (
         <form ref={formRef} action={importContacts} onChange={()=>{revision.current++;setReview(null);}} className="flex flex-col gap-4">
-          <Field label="CSV file" hint={<>Recognised: First Name, Last Name, Email, Phone, Company Name, Tags, Source, Date Added (YYYY-MM-DD). For pre-created custom fields use custom.field_key, e.g. custom.greeting_name. Per-row consent columns: email_consent, whatsapp_consent, consent_source, consent_date.</>}>
+          <Field label="CSV file" hint={<>Up to 750 KB and 5,000 records. Recognised: First Name, Last Name, Email, Phone, Company Name, Tags, Source, Date Added (YYYY-MM-DD). For pre-created custom fields use custom.field_key, e.g. custom.greeting_name. Per-row consent columns: email_consent, whatsapp_consent, consent_source, consent_date.</>}>
             <input type="file" name="file" accept=".csv,text/csv" required className="input" />
           </Field>
           <Field label="Extra tag"><input name="extra_tag" placeholder="Extra tag for everyone in this file (optional)" className="input" /></Field>

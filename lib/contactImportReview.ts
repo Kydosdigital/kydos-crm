@@ -7,7 +7,7 @@ type Issue={row:number;reason:string};
 export type ImportReview={created:number;merged:number;skipped:number;issues:Issue[];token?:string;error?:string;emailConsent:number;whatsappConsent:number};
 export async function prepareReviewedImport(workspace:string,fd:FormData){
  const file=fd.get("file");
- if(!(file instanceof File)||file.size===0||file.size>5_000_000)throw Error("Choose a CSV file up to 5 MB.");
+ if(!(file instanceof File)||file.size===0||file.size>750_000)throw Error("Choose a CSV file up to 750 KB.");
  const rows=parseContactCsv(await file.text());
  if(rows.length<2||rows.length>5001)throw Error("Use 1 to 5,000 data rows per import.");
  const {data:fields,error}=await supabaseAdmin().from("custom_fields").select("key,label,type,options").eq("workspace_id",workspace);
