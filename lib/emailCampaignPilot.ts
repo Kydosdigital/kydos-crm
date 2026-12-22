@@ -18,12 +18,19 @@ function checked<T extends {error: {message?: string} | null}>(value: T): T {
 }
 export type PilotSummary = { id: string; subject: string; source_tag: string; due_at: string | null; created_at: string; batch_status: string; dispatch_error: string | null; queued: number; sending: number; sent: number; failed: number; unknown: number; excluded: number };
 
-export async function enqueueEmailPilot(workspace: string, request: {key: string; tag: string; subject: string; body: string; dueAt: string | null}) {
+export async function enqueueEmailPilot(workspace: string, request: {key: string; tag?: string | null; listId?: string | null; subject: string; body: string; dueAt: string | null}) {
   if (!emailPilotEnabled(workspace) || !UUID.test(request.key)) throw new Error("Email campaign pilot is unavailable or the request key is invalid.");
-  const {data} = checked(await supabaseAdmin().rpc("enqueue_pilot_email_campaign", {
-    p_workspace: workspace, p_key: request.key, p_tag: request.tag, p_subject: request.subject, p_body: request.body, p_due_at: request.dueAt,
-  }));
+  if (Boolean(request.tag) === Boolean(request.listId) || (request.listId && !UUID.test(request.listId))) throw new Error("Choose exactly one valid audience.");
+  const payload = {p_workspace:workspace,p_key:request.key,p_subject:request.subject,p_body:request.body,p_due_at:request.dueAt};
+  const {data}=checked(await supabaseAdmin().rpc(request.listId ? "enqueue_pilot_email_list_campaign" : "enqueue_pilot_email_campaign",
+    request.listId ? {...payload,p_list:request.listId} : {...payload,p_tag:request.tag}));
   if (typeof data !== "string" || !UUID.test(data)) throw new Error("Email campaign queue request did not return an ID.");
+  return data;
+}
+export async function previewEmailPilotList(workspace: string, listId: string): Promise<number> {
+  if (!emailPilotEnabled(workspace) || !UUID.test(listId)) throw new Error("Smart-list preview unavailable.");
+  const {data}=checked(await supabaseAdmin().rpc("preview_pilot_email_list",{p_workspace:workspace,p_list:listId}));
+  if (!Number.isInteger(data) || data<0 || data>10000) throw new Error("Smart-list preview unavailable.");
   return data;
 }
 export async function listEmailPilot(workspace: string): Promise<PilotSummary[]> {

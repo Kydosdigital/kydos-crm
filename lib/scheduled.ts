@@ -21,8 +21,8 @@ export async function processScheduledSends() {
       if (workspaceError || !ws) throw new Error("Workspace unavailable.");
       const ch=(s.channel ?? "email") as Channel;
       const {emailPilotConfigured}=await import("./emailCampaignPilot");
-      if (ch==="email" && s.tag && !s.list_id && emailPilotConfigured(ws.id)) {
-        throw new Error("Legacy tagged email schedule requires review and recreation in the queue pilot.");
+      if (ch==="email" && emailPilotConfigured(ws.id)) {
+        throw new Error("Legacy email schedule requires review and recreation in the queue pilot.");
       }
       const selection=await audience(ws.id,{tag:s.tag,listId:s.list_id},ch);
       if (!selection.total || selection.total>CAP[ch]) throw new Error("Audience is empty or exceeds the safe legacy limit.");

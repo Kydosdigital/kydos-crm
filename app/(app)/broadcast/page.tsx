@@ -2,7 +2,7 @@ import { requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign } from "../../actions";
 import { randomUUID } from "crypto";
-import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, type PilotSummary } from "@/lib/emailCampaignPilot";
+import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, previewEmailPilotList, type PilotSummary } from "@/lib/emailCampaignPilot";
 import { Clock, Send, Users } from "lucide-react";
 import { Alert, Card, CardTitle, ChannelIcon, Field, Page, PageHeader, Section, StatusBadge } from "@/components/ui";
 
@@ -17,10 +17,10 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
     const { data: l } = await db.from("smart_lists").select("name").eq("id", list).eq("workspace_id", ws.id).maybeSingle();
     listName = l?.name ?? null;
   }
-  let countError=false;
-  if (list || tag) { try { count = (await (await import("@/lib/campaign")).audience(ws.id,{tag,listId:list},channel)).total; } catch { countError=true; } }
   const pilotConfigured=emailPilotConfigured(ws.id);
-  const pilot=channel==="email" && !list && emailPilotEnabled(ws.id);
+  const pilot=channel==="email" && emailPilotEnabled(ws.id);
+  let countError=false;
+  if (list || tag) { try { count = pilot && list ? await previewEmailPilotList(ws.id,list) : (await (await import("@/lib/campaign")).audience(ws.id,{tag,listId:list},channel)).total; } catch { countError=true; } }
   let pilotRows: PilotSummary[]=[];
   let pilotError=false;
   if (pilotConfigured) { try { pilotRows=await listEmailPilot(ws.id); } catch { pilotError=true; } }
@@ -33,7 +33,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
       {scheduled && <Alert tone="success">Scheduled. It will send automatically.</Alert>}
       {queued && <Alert tone="success">Campaign queued. No recipient is marked sent until a provider receipt is recorded.</Alert>}
       {done && <Alert tone={done===of?"success":"warning"}>Provider accepted {done}{of ? ` of ${of}` : ""} contacts. {done!==of && "Review failed or uncertain outcomes before sending again."}</Alert>}
-      {pilotConfigured && !emailPilotEnabled(ws.id) && <Alert tone="warning">Tagged email dispatch is paused for this workspace. You can still cancel queued campaigns.</Alert>}
+      {pilotConfigured && !emailPilotEnabled(ws.id) && <Alert tone="warning">Email dispatch is paused for this workspace. You can still cancel queued campaigns.</Alert>}
       {pilotError && <Alert tone="danger">Campaign queue status unavailable. Check before submitting a replacement.</Alert>}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
         <div className="flex flex-col gap-4">
@@ -44,8 +44,8 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               {list ? <input type="hidden" name="list" value={list} /> : <Field label="Tag" className="flex-1"><input name="tag" defaultValue={tag} placeholder="Tag to message" className="input" /></Field>}
               <button className="btn btn-secondary">Check recipients</button>
             </form>
-            {countError && <Alert tone="warning">The audience could not be fully evaluated. Use a tag or a smaller supported smart list.</Alert>}
-            {count !== null && <p className="alert alert-info mt-4"><Users aria-hidden /><span><b className="font-semibold">{count} contacts</b> match basic {channel} eligibility (opted-out and missing {channel === "email" ? "emails" : "numbers"} excluded). {pilot ? " The queued email pilot snapshots the tag at the due time, up to 10,000 contacts, and records exclusions." : ` The legacy limit is ${CAPS[channel]}; larger audiences are blocked, not truncated.`}{channel === "sms" && " SMS costs about 4p per message part."}{channel === "whatsapp" && " WhatsApp marketing templates are charged by Meta per message."}</span></p>}
+            {countError && <Alert tone="warning">The audience could not be fully evaluated. Use a tag or a smaller supported smart list. Engagement-state filters are not yet supported for queued email.</Alert>}
+            {count !== null && <p className="alert alert-info mt-4"><Users aria-hidden /><span><b className="font-semibold">{count} contacts</b> {pilot && list ? "match the smart-list filter before consent and address exclusions." : `match basic ${channel} eligibility (opted-out and missing ${channel === "email" ? "emails" : "numbers"} excluded).`} {pilot ? " The queued email pilot snapshots the audience at the due time, up to 10,000 contacts, and records exclusions. Smart-list edits or deletion invalidate the queued audience." : ` The legacy limit is ${CAPS[channel]}; larger audiences are blocked, not truncated.`}{channel === "sms" && " SMS costs about 4p per message part."}{channel === "whatsapp" && " WhatsApp marketing templates are charged by Meta per message."}</span></p>}
           </Card>
           <Card>
             <CardTitle icon={Send} aside={<ChannelIcon channel={channel} label />}>2. Message</CardTitle>
@@ -62,7 +62,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               <div className="flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
                 <label className="block"><span className="label">Schedule for later (UK time, leave empty to send now)</span><input type="datetime-local" name="send_at" className="input !w-60" /></label>
                 <label className="block"><span className="label">Repeat (needs a schedule time)</span><select name="repeat" className="select !w-44" disabled={pilot}><option value="none">Do not repeat</option><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option></select></label>
-                <button className="btn btn-primary" disabled={channel==="email" && !list && pilotConfigured && !emailPilotEnabled(ws.id)}><Send aria-hidden />{pilot ? "Queue email" : "Send or schedule"}</button>
+                <button className="btn btn-primary" disabled={(channel==="email" && pilotConfigured && !emailPilotEnabled(ws.id)) || (pilot && Boolean(list) && countError)}><Send aria-hidden />{pilot ? "Queue email" : "Send or schedule"}</button>
               </div>
             </form>
           </Card>

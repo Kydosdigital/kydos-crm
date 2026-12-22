@@ -28,3 +28,6 @@ alter table public.automation_runs add column context jsonb not null default '{}
 create table public.bookings(id uuid primary key,workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id));
 insert into public.automations values('30000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000001',true),('30000000-0000-0000-0000-000000000004','10000000-0000-0000-0000-000000000001',true);
 insert into public.bookings values('80000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001'),('80000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001'),('80000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002');
+
+alter table public.contacts add column first_name text,add column last_name text,add column company text,add column source text,add column phone text,add column custom jsonb not null default '{}';
+create table public.smart_lists(id uuid primary key,workspace_id uuid not null references public.workspaces(id),name text not null,filter jsonb not null default '{}');

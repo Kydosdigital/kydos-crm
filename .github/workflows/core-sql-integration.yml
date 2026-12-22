@@ -84,3 +84,7 @@ jobs:
           grep -qx t /tmp/enrol-one.txt
           echo AUTOMATION_CONCURRENT_ENROLMENT_PASS
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/automation_enrolment_assert.sql
+      - name: Smart-list email queue tests
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0043_smart_list_email_pilot.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/smart_list_email_pilot_assert.sql

@@ -489,11 +489,11 @@ export async function sendBroadcast(fd: FormData) {
     when = d.toISOString();
   }
   const pilot = await import("@/lib/emailCampaignPilot");
-  if (channel === "email" && tag && !listId && pilot.emailPilotConfigured(ws.id)) {
-    if (!pilot.emailPilotEnabled(ws.id)) redirect(`${back}&error=Tagged email campaign dispatch is paused in this workspace`);
+  if (channel === "email" && pilot.emailPilotConfigured(ws.id)) {
+    if (!pilot.emailPilotEnabled(ws.id)) redirect(`${back}&error=Email campaign dispatch is paused in this workspace`);
     if (fd.get("repeat") && fd.get("repeat") !== "none") redirect(`${back}&error=Recurring email campaigns are not available in the queue pilot`);
     try {
-      await pilot.enqueueEmailPilot(ws.id, {key:String(fd.get("request_key") ?? ""),tag,subject:subject!,body:body!,dueAt:when});
+      await pilot.enqueueEmailPilot(ws.id, {key:String(fd.get("request_key") ?? ""),tag,listId,subject:subject!,body:body!,dueAt:when});
     } catch {
       redirect(`${back}&error=Campaign queue request failed. Check recent campaigns before submitting again`);
     }
