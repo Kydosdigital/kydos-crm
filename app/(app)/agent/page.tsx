@@ -26,6 +26,7 @@ export default async function Agent({ searchParams }: { searchParams: Promise<{ 
     <Page>
       <PageHeader title="Communications agent" description="Drafts follow-ups for your approval and shows who needs a nudge, based on how each contact has engaged." meta={live ? <Badge tone="success" dot>AI ready</Badge> : <Badge tone="warning" dot>AI paused</Badge>} />
       {error && <Alert tone="danger">{error}</Alert>}
+      {ws.agent_mode==="auto" && (process.env.AGENT_AUTO_SEND_MODE!=="enabled" || process.env.AGENT_AUTO_SEND_WORKSPACE_ID!==ws.id) && <Alert tone="warning">Automatic dispatch is paused. Drafts still require approval.</Alert>}
       <div className={`card mb-8 flex flex-wrap items-center justify-between gap-4 p-5 ${live ? "!border-success-ink/25" : "!border-warning-ink/25"}`}>
         <div className="flex min-w-0 max-w-2xl items-start gap-3">
           <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${live ? "bg-success-bg text-success-ink" : "bg-warning-bg text-warning-ink"}`}>{live ? <Sparkles className="h-4 w-4" aria-hidden /> : <PauseCircle className="h-4 w-4" aria-hidden />}</span>
@@ -36,7 +37,7 @@ export default async function Agent({ searchParams }: { searchParams: Promise<{ 
             <select name="mode" defaultValue={ws.agent_mode} className="select !w-80">
               <option value="off">Off</option>
               <option value="approval">Draft for my approval</option>
-              <option value="auto">Auto-send follow-ups (replies still need approval)</option>
+              <option value="auto">Auto-send follow-ups (requires approved pilot)</option>
             </select></label>
           <button className="btn btn-secondary">Save</button>
         </form>
@@ -92,7 +93,7 @@ export default async function Agent({ searchParams }: { searchParams: Promise<{ 
 
       {done.length > 0 && <Section title="Recent decisions">
         <div className="card divide-y divide-line">
-          {done.map((d) => <div key={d.id} className="flex items-center gap-2.5 px-5 py-2.5 text-[13px] text-ink-2"><Avatar name={String(nm(d.contacts))} size="sm" /><span className="font-medium text-ink">{nm(d.contacts)}</span><span className="text-muted">via {d.channel}:</span><StatusBadge status={d.status} label={d.status} />{d.error ? <span className="truncate text-danger-ink">({d.error})</span> : ""}</div>)}
+          {done.map((d) => <div key={d.id} className="flex items-center gap-2.5 px-5 py-2.5 text-[13px] text-ink-2"><Avatar name={String(nm(d.contacts))} size="sm" /><span className="font-medium text-ink">{nm(d.contacts)}</span><span className="text-muted">via {d.channel}:</span><StatusBadge status={d.status} label={d.status==="approved"?"Legacy approval, verify outcome":d.status==="unknown"?"Delivery unverified":d.status==="sending"?"Dispatch in progress":d.status} />{d.error ? <span className="truncate text-danger-ink">({d.error})</span> : ""}</div>)}
         </div></Section>}
     </Page>
   );

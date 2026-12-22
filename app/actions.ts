@@ -647,7 +647,7 @@ export async function createDraft(fd: FormData) {
 }
 export async function editDraft(fd: FormData) {
   const { ws } = await requireStaff();
-  must(await (await supabaseServer()).from("agent_drafts").update({ subject: s(fd, "subject"), body: s(fd, "body") ?? "" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "pending"));
+  must(await supabaseAdmin().from("agent_drafts").update({ subject: s(fd, "subject"), body: s(fd, "body") ?? "" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "pending"));
   revalidatePath("/agent");
 }
 export async function approveDraft(fd: FormData) {
@@ -656,13 +656,15 @@ export async function approveDraft(fd: FormData) {
   const id = String(fd.get("id"));
   const { data: d } = await db.from("agent_drafts").select("id,channel").eq("id", id).eq("workspace_id", ws.id).maybeSingle();
   if (!d) redirect("/agent?error=" + encodeURIComponent("Draft not found"));
-  const r = await sendDraft(ws as never, id);
+  const body=s(fd,"body");
+  if (!body) redirect("/agent?error=Message body is required");
+  const r = await sendDraft(ws as never, id,{edits:{subject:s(fd,"subject"),body}});
   revalidatePath("/agent");
-  if (!r.ok) redirect("/agent?error=" + encodeURIComponent(r.error === "Draft not found or already sent" ? "That draft was already sent or no longer exists." : notSent(d.channel, r.error)));
+  if (!r.ok) redirect("/agent?error=" + encodeURIComponent(r.error));
 }
 export async function rejectDraft(fd: FormData) {
   const { ws } = await requireStaff();
-  must(await (await supabaseServer()).from("agent_drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id));
+  must(await supabaseAdmin().from("agent_drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status","pending"));
   revalidatePath("/agent");
 }
 export async function setAgentMode(fd: FormData) {

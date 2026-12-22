@@ -92,3 +92,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0044_atomic_date_triggers.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/date_triggers_assert.sql
+      - name: Agent draft dispatch isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0045_agent_draft_dispatch.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/agent_draft_dispatch_assert.sql

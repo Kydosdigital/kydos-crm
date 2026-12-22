@@ -33,3 +33,6 @@ alter table public.contacts add column first_name text,add column last_name text
 create table public.smart_lists(id uuid primary key,workspace_id uuid not null references public.workspaces(id),name text not null,filter jsonb not null default '{}');
 
 alter table public.automations add column trigger_type text not null default 'contact_created',add column trigger_config jsonb not null default '{}',add column last_date_check date;
+
+alter table public.workspaces add column agent_mode text not null default 'off';
+create table public.agent_drafts(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id),channel text not null,subject text,body text not null,status text not null default 'pending' check(status in ('pending','approved','rejected','sent','failed')),source text not null default 'manual',state text,error text,decided_at timestamptz);
