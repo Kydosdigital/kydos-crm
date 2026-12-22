@@ -145,3 +145,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0052_marketing_contact_protection.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_protection_assert.sql
+      - name: Retained unsubscribe and customer STOP
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0053_retained_unsubscribe.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/retained_unsubscribe_assert.sql

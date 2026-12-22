@@ -105,7 +105,7 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
       html: row ? trackHtml(html, row.id) : html,
       text: brandText(ws, renderedBody, unsub),
       ...(ws.reply_to ? { replyTo: ws.reply_to } : {}),
-      headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+      headers: { "List-Unsubscribe": `<${appUrl()}/api/unsubscribe/${c.id}?t=${unsubToken(c.id)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     });
     if (error) throw new Error(error.message);
     if (options?.requireReceipt && !data?.id) throw new Error("Provider acknowledgement uncertain; do not retry.");
