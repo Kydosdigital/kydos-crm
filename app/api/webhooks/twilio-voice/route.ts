@@ -15,7 +15,10 @@ export async function POST(req: Request) {
   const raw = await req.text();
   const params = Object.fromEntries(new URLSearchParams(raw));
   const u = new URL(req.url);
-  const valid = twilio.validateRequest(process.env.TWILIO_AUTH_TOKEN!, req.headers.get("x-twilio-signature") ?? "", `${process.env.NEXT_PUBLIC_APP_URL}${u.pathname}${u.search}`, params);
+  // Without a token nothing can be verified: refuse like any other unsigned request instead of throwing a 500.
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  if (!token) return new Response("Invalid signature", { status: 403 });
+  const valid = twilio.validateRequest(token, req.headers.get("x-twilio-signature") ?? "", `${process.env.NEXT_PUBLIC_APP_URL}${u.pathname}${u.search}`, params);
   if (!valid) return new Response("Invalid signature", { status: 403 });
 
   const db = supabaseAdmin();
