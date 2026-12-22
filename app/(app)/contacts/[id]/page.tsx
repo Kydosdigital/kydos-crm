@@ -89,7 +89,7 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
                 <label className="check-row"><input type="checkbox" name="marketing_suppressed" defaultChecked={c.marketing_suppressed} disabled={c.marketing_suppressed} className="checkbox"/>Never market to this contact (retained even after deletion)</label>
                 <label className="check-row"><input type="checkbox" name="marketing_test_contact" defaultChecked={c.marketing_test_contact} className="checkbox"/>Test contact, excluded from live automation and campaigns</label>
                 <Field label="Reason (required)"><input name="reason" required maxLength={250} className="input"/></Field>
-                <p className="text-xs text-muted">Suppression cannot be undone here. Do not mark a real customer's address as a test contact.</p>
+                <p className="text-xs text-muted">Suppression cannot be undone here. Do not mark a real customer&apos;s address as a test contact.</p>
                 <button className="btn btn-secondary">Save marketing protection</button>
               </form>}
               <p className="label">Merge a duplicate</p>
