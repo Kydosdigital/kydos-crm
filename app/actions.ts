@@ -481,52 +481,43 @@ export async function mergeContact(fd: FormData) {
 }
 
 // ───────── Bulk campaigns (email, SMS, WhatsApp) ─────────
-export async function sendBroadcast(fd: FormData) {
-  const { ws } = await requireStaff();
-  const db = await supabaseServer();
-  const channel = (["sms", "whatsapp"].includes(String(fd.get("channel"))) ? String(fd.get("channel")) : "email") as "email" | "sms" | "whatsapp";
-  const tag = s(fd, "tag");
-  const listId = s(fd, "list");
-  const subject = s(fd, "subject");
-  const body = s(fd, "body");
-  const template = s(fd, "wa_template");
-  const back = `/broadcast?${listId ? `list=${listId}` : `tag=${encodeURIComponent(tag ?? "")}`}&channel=${channel}`;
-  if ((!tag && !listId) || !body && channel !== "whatsapp" || (channel === "email" && !subject) || (channel === "whatsapp" && !template)) redirect(`${back}&error=Audience and the message fields are required`);
-  if (fd.get("confirm") !== "on") redirect(`${back}&error=Tick the consent confirmation first`);
-  const msg = { channel, subject, body, wa_template: template, wa_lang: s(fd, "wa_lang") || "en_GB" };
-  const sendAt = s(fd, "send_at");
-  let when: string | null = null;
-  if (sendAt) {
-    const d = new Date(new Date(sendAt + "Z").getTime() - londonOffsetMs(sendAt));
-    if (!Number.isFinite(d.getTime()) || d.getTime() <= Date.now()) redirect(`${back}&error=Choose a valid future schedule time`);
-    when = d.toISOString();
-  }
-  const pilot = await import("@/lib/emailCampaignPilot");
-  if (channel === "email" && pilot.emailPilotConfigured(ws.id)) {
-    if (!pilot.emailPilotEnabled(ws.id)) redirect(`${back}&error=Email campaign dispatch is paused in this workspace`);
-    if (fd.get("repeat") && fd.get("repeat") !== "none") redirect(`${back}&error=Recurring email campaigns are not available in the queue pilot`);
-    try {
-      await pilot.enqueueEmailPilot(ws.id, {key:String(fd.get("request_key") ?? ""),tag,listId,subject:subject!,body:body!,dueAt:when});
-    } catch {
-      redirect(`${back}&error=Campaign queue request failed. Check recent campaigns before submitting again`);
-    }
-    redirect("/broadcast?queued=1&channel=email");
-  }
-  const { audience, deliver, CAP } = await import("@/lib/campaign");
-  let selection: Awaited<ReturnType<typeof audience>>;
-  try { selection = await audience(ws.id,{tag,listId},channel); }
-  catch { redirect(`${back}&error=Audience could not be fully evaluated. No message was sent`); }
-  if (selection.total > CAP[channel]) redirect(`${back}&error=${encodeURIComponent(`Audience contains ${selection.total} eligible contacts; the current limit is ${CAP[channel]}. Nothing was sent or scheduled.`)}`);
-  if (!selection.total) redirect(`${back}&error=No eligible recipients`);
-  if (when) {
-    must(await db.from("scheduled_sends").insert({ workspace_id: ws.id, tag: listId ? null : tag, list_id: listId || null, send_at: when, repeat: ["weekly","fortnightly","monthly"].includes(String(fd.get("repeat"))) ? String(fd.get("repeat")) : "none", ...msg }));
-    await logActivity(ws.id, "user", `scheduled ${channel} campaign`, "broadcast", undefined, subject ?? template ?? body?.slice(0, 40));
-    redirect("/broadcast?scheduled=1");
-  }
-  let sent=0;
-  for (const c of selection.people) if ((await deliver(ws,c,msg)).ok) sent++;
-  await logActivity(ws.id, "user", `sent ${channel} campaign`, "broadcast", undefined, `${sent} of ${selection.total} accepted`);
-  redirect(`/broadcast?done=${sent}&of=${selection.total}`);
+export async function sendBroadcast(fd:FormData){
+ const {ws}=await requireStaff();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ if(userError||!user.user)redirect("/broadcast?error=Sign%20in%20again");
+ const channel=String(fd.get("channel")??"email");const tag=s(fd,"tag"),listId=s(fd,"list");
+ const back=`/broadcast?${listId?`list=${encodeURIComponent(listId)}`:`tag=${encodeURIComponent(tag??"")}`}&channel=${encodeURIComponent(channel)}`;
+ if(!["email","sms","whatsapp"].includes(channel)||Boolean(tag)===Boolean(listId)||fd.get("confirm")!=="on")redirect(`${back}&error=Choose%20one%20audience%20and%20confirm%20consent`);
+ const sendAt=s(fd,"send_at");let due:string|null=null;
+ if(sendAt){const d=new Date(new Date(sendAt+"Z").getTime()-londonOffsetMs(sendAt));if(!Number.isFinite(d.getTime())||d.getTime()<=Date.now())redirect(`${back}&error=Choose%20a%20future%20schedule`);due=d.toISOString();}
+ const {data,error}=await supabaseAdmin().rpc("save_marketing_campaign_draft",{p_workspace:ws.id,p_key:String(fd.get("request_key")??""),p_actor:user.user.id,p_channel:channel,p_tag:tag,p_list:listId,p_subject:s(fd,"subject"),p_body:s(fd,"body"),p_template:s(fd,"wa_template"),p_language:s(fd,"wa_lang")??"en_GB",p_due:due});
+ if(error||!data)redirect(`${back}&error=Draft%20could%20not%20be%20saved`);
+ redirect("/broadcast?draft_saved=1");
+}
+export async function transitionMarketingCampaign(fd:FormData){
+ const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ if(userError||!user.user)redirect("/broadcast?error=Sign%20in%20again");
+ const id=String(fd.get("id")??""),action=String(fd.get("action")??"");
+ const {data,error}=await supabaseAdmin().rpc("transition_marketing_campaign_draft",{p_workspace:ws.id,p_draft:id,p_actor:user.user.id,p_action:action});
+ if(error||data!==true)redirect("/broadcast?error=Campaign%20status%20could%20not%20be%20changed%20or%20the%20audience%20changed");
+ redirect("/broadcast");
+}
+export async function releaseMarketingCampaign(fd:FormData){
+ const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ if(userError||!user.user||fd.get("release_confirm")!=="on")redirect("/broadcast?error=Explicit%20release%20confirmation%20required");
+ const id=String(fd.get("id")??"");const admin=supabaseAdmin();
+ const {data:d,error}=await admin.from("marketing_campaign_drafts").select("channel,source_tag,list_id,status").eq("workspace_id",ws.id).eq("id",id).maybeSingle();
+ if(error||!d||!["approved","released"].includes(d.status))redirect("/broadcast?error=Approve%20the%20draft%20first");
+ const pilot=await import("@/lib/emailCampaignPilot");
+ if(d.channel==="email"&&pilot.emailPilotConfigured(ws.id)&&!pilot.emailPilotEnabled(ws.id))redirect("/broadcast?error=Email%20dispatch%20is%20paused");
+ const delivery=d.channel==="email"&&pilot.emailPilotEnabled(ws.id)?"pilot":"legacy";
+ if(d.status!=="released"&&delivery==="legacy"){
+  const {audience,CAP}=await import("@/lib/campaign");const channel=d.channel as "email"|"sms"|"whatsapp";
+  let total:number;try{total=(await audience(ws.id,{tag:d.source_tag,listId:d.list_id},channel)).total;}catch{redirect("/broadcast?error=Audience%20could%20not%20be%20verified");}
+  if(total<1||total>CAP[channel])redirect("/broadcast?error=Audience%20is%20empty%20or%20exceeds%20the%20current%20safe%20limit");
+ }
+ const {data:released,error:releaseError}=await admin.rpc("release_marketing_campaign_draft",{p_workspace:ws.id,p_draft:id,p_actor:user.user.id,p_delivery:delivery});
+ if(releaseError||!released)redirect("/broadcast?error=Campaign%20release%20failed%20or%20the%20audience%20changed");
+ redirect("/broadcast?queued=1");
 }
 
 export async function cancelQueuedEmailCampaign(fd: FormData) {
@@ -546,7 +537,7 @@ function londonOffsetMs(local: string) {
 }
 export async function cancelScheduled(fd: FormData) {
   const { ws } = await requireStaff();
-  must(await (await supabaseServer()).from("scheduled_sends").update({ status: "cancelled" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "scheduled"));
+  must(await supabaseAdmin().from("scheduled_sends").update({ status: "cancelled" }).eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).eq("status", "scheduled"));
   revalidatePath("/broadcast");
 }
 

@@ -18,6 +18,9 @@ export async function processScheduledSends() {
     try {
       const {data:ws,error:workspaceError}=await db.from("workspaces").select("*").eq("id",s.workspace_id).single();
       if (workspaceError || !ws) throw new Error("Workspace unavailable.");
+      const {data:d,error:draftError}=await db.from("marketing_campaign_drafts").select("id,status,delivery_kind,delivery_id,channel,source_tag,list_id,list_filter,subject,body,wa_template,wa_lang").eq("workspace_id",ws.id).eq("id",s.marketing_draft_id??"00000000-0000-0000-0000-000000000000").maybeSingle();
+      if(draftError||!d||d.status!=="released"||d.delivery_kind!=="legacy"||d.delivery_id!==s.id||d.channel!==s.channel||d.source_tag!==s.tag||d.list_id!==s.list_id||d.subject!==s.subject||d.body!==s.body||d.wa_template!==s.wa_template||d.wa_lang!==s.wa_lang)throw new Error("Schedule lacks a matching approved campaign release");
+      if(d.list_id){const {data:l,error:listError}=await db.from("smart_lists").select("filter").eq("workspace_id",ws.id).eq("id",d.list_id).maybeSingle();if(listError||!l||JSON.stringify(l.filter)!==JSON.stringify(d.list_filter))throw new Error("Approved audience changed");}
       const ch=(s.channel ?? "email") as Channel;
       const {emailPilotConfigured}=await import("./emailCampaignPilot");
       if (ch==="email" && emailPilotConfigured(ws.id)) {
@@ -32,15 +35,6 @@ export async function processScheduledSends() {
       const all=sent===selection.total;
       const {error:finalError}=await db.from("scheduled_sends").update({status:all?"sent":"failed",sent_count:sent,last_error:all?null:"Some provider outcomes failed or are unknown; review before resending."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
       if (finalError) throw new Error("Campaign outcome could not be recorded.");
-      if (all && s.repeat && s.repeat!=="none") {
-        const next=new Date(s.send_at);
-        if (s.repeat==="weekly") next.setUTCDate(next.getUTCDate()+7);
-        else if (s.repeat==="fortnightly") next.setUTCDate(next.getUTCDate()+14);
-        else next.setUTCMonth(next.getUTCMonth()+1);
-        const { id:_id,created_at:_c,status:_s,sent_count:_n,last_error:_e,...rest }=s;
-        const {error}=await db.from("scheduled_sends").insert({...rest,send_at:next.toISOString(),status:"scheduled",sent_count:0});
-        if (error) console.error("Next campaign recurrence not created",s.id);
-      }
       await logActivity(ws.id,"scheduler",all?"scheduled broadcast accepted":"scheduled broadcast requires review","broadcast",s.id,`${sent} of ${selection.total} accepted`);
     } catch {
       const {error}=await db.from("scheduled_sends").update({status:attempted?"failed":"blocked",sent_count:sent,last_error:attempted?"Partial or uncertain provider outcome; review before resending.":"Audience or schedule could not be safely evaluated. No recipients dispatched."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");

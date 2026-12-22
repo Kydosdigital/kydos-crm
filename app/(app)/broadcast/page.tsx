@@ -1,16 +1,19 @@
-import { requireStaff } from "@/lib/workspace";
+import { currentRole, requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
-import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign } from "../../actions";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign } from "../../actions";
 import { randomUUID } from "crypto";
 import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, previewEmailPilotList, type PilotSummary } from "@/lib/emailCampaignPilot";
 import { Clock, Send, Users } from "lucide-react";
 import { Alert, Card, CardTitle, ChannelIcon, Field, Page, PageHeader, Section, StatusBadge } from "@/components/ui";
 
-export default async function Broadcast({ searchParams }: { searchParams: Promise<{ tag?: string; list?: string; error?: string; done?: string; of?: string; scheduled?: string; queued?: string; channel?: string }> }) {
-  const { tag, list, error, done, of, scheduled, queued, channel: ch } = await searchParams;
+export default async function Broadcast({ searchParams }: { searchParams: Promise<{ tag?: string; list?: string; error?: string; done?: string; of?: string; scheduled?: string; queued?: string; draft_saved?:string; channel?: string }> }) {
+  const { tag, list, error, done, of, scheduled, queued,draft_saved, channel: ch } = await searchParams;
   const channel = (ch === "sms" || ch === "whatsapp" ? ch : "email") as "email" | "sms" | "whatsapp";
   const { ws } = await requireStaff();
   const db = await supabaseServer();
+  const role=await currentRole(ws.id);const admin=role==="owner"||role==="admin";
+  const {data:drafts,error:draftError}=await supabaseAdmin().from("marketing_campaign_drafts").select("*").eq("workspace_id",ws.id).order("created_at",{ascending:false}).limit(30);
   let count: number | null = null;
   let listName: string | null = null;
   if (list) {
@@ -28,7 +31,9 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
   const { data: queue } = await db.from("scheduled_sends").select("*").eq("workspace_id", ws.id).order("send_at", { ascending: false }).limit(10);
   return (
     <Page>
-      <PageHeader title="Bulk campaigns" description="Send one message to everyone with a tag or in a smart list, by email, SMS or WhatsApp. Opted-out contacts are always excluded." />
+      <PageHeader title="Bulk campaigns" description="Create an email, SMS or WhatsApp campaign draft, approve its content, then explicitly release it. Protected contacts are excluded." />
+      {draft_saved&&<Alert tone="success">Draft saved. Nothing has been queued or sent.</Alert>}
+      {draftError&&<Alert tone="danger">Campaign drafts could not be loaded.</Alert>}
       {error && <Alert tone="danger">{error}</Alert>}
       {scheduled && <Alert tone="success">Scheduled. It will send automatically.</Alert>}
       {queued && <Alert tone="success">Campaign queued. No recipient is marked sent until a provider receipt is recorded.</Alert>}
@@ -51,7 +56,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
             <CardTitle icon={Send} aside={<ChannelIcon channel={channel} label />}>2. Message</CardTitle>
             <form action={sendBroadcast} className="flex flex-col gap-3">
               <input type="hidden" name="channel" value={channel} />
-              {pilot && <input type="hidden" name="request_key" value={randomUUID()} />}
+              <input type="hidden" name="request_key" value={randomUUID()} />
               {list ? <><input type="hidden" name="list" value={list} /><p className="text-[13px] text-ink-2">Sending to smart list: <b className="font-semibold text-ink">{listName}</b></p></> : <Field label="Tag"><input name="tag" defaultValue={tag} placeholder="Tag" required className="input" /></Field>}
               {channel === "email" && <Field label="Subject"><input name="subject" placeholder="Subject" required className="input" /></Field>}
               {channel === "whatsapp" && <div className="flex flex-wrap gap-3"><Field label="Template" className="flex-1"><input name="wa_template" placeholder="Approved template name, e.g. lead_followup" required className="input" /></Field><Field label="Language" className="w-28"><input name="wa_lang" defaultValue="en_GB" className="input" /></Field></div>}
@@ -60,14 +65,24 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               </Field>
               <label className="check-row"><input type="checkbox" name="confirm" className="checkbox" />These contacts have opted in to marketing by {channel === "email" ? "email" : channel === "sms" ? "text" : "WhatsApp"} (PECR)</label>
               <div className="flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
-                <label className="block"><span className="label">Schedule for later (UK time, leave empty to send now)</span><input type="datetime-local" name="send_at" className="input !w-60" /></label>
-                <label className="block"><span className="label">Repeat (needs a schedule time)</span><select name="repeat" className="select !w-44" disabled={pilot}><option value="none">Do not repeat</option><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option></select></label>
-                <button className="btn btn-primary" disabled={(channel==="email" && pilotConfigured && !emailPilotEnabled(ws.id)) || (pilot && Boolean(list) && countError)}><Send aria-hidden />{pilot ? "Queue email" : "Send or schedule"}</button>
+                <label className="block"><span className="label">Requested schedule (UK time, leave empty for release time)</span><input type="datetime-local" name="send_at" className="input !w-60" /></label>
+                <button className="btn btn-primary"><Send aria-hidden />Save draft</button>
               </div>
             </form>
           </Card>
         </div>
         <div className="flex flex-col gap-4">
+        <Section title="Campaign drafts and approvals">
+          {(drafts??[]).length===0&&<div className="well px-4 py-5 text-sm text-muted">No campaign drafts.</div>}
+          {(drafts??[]).map(d=><div key={d.id} className="card p-4 text-sm">
+            <div className="flex justify-between gap-2"><b>{d.subject??d.wa_template??"SMS campaign"}</b><StatusBadge status={d.status}/></div>
+            <p className="text-xs text-muted mt-1">{d.channel} · {d.source_tag??"Smart list"} · {d.due_at?new Date(d.due_at).toLocaleString("en-GB",{timeZone:"Europe/London"}):"On release"}</p>
+            <details className="mt-2"><summary className="font-medium">Review content</summary><p className="whitespace-pre-wrap break-words mt-2">{d.body}</p>{d.wa_template&&<p>Template: {d.wa_template} ({d.wa_lang})</p>}</details>
+            {admin&&d.status==="draft"&&<form action={transitionMarketingCampaign} className="mt-3 flex gap-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="approve" className="btn btn-secondary btn-sm">Approve draft</button><button name="action" value="cancel" className="btn btn-danger btn-sm">Cancel draft</button></form>}
+            {admin&&d.status==="approved"&&<><form action={releaseMarketingCampaign} className="mt-3 flex flex-col gap-2"><input type="hidden" name="id" value={d.id}/><label className="check-row"><input name="release_confirm" type="checkbox" required className="checkbox"/>I authorise real marketing dispatch for this approved audience.</label><button className="btn btn-primary btn-sm">Release to queue</button></form><form action={transitionMarketingCampaign} className="mt-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="withdraw" className="btn btn-secondary btn-sm">Withdraw approval</button></form></>}
+            {d.status==="released"&&<p className="text-xs text-muted mt-2">Released to {d.delivery_kind==="pilot"?"durable email queue":"bounded scheduled dispatch"}. See delivery status below.</p>}
+          </div>)}
+        </Section>
         {pilotConfigured && <Section title="Queued email campaigns">
           {pilotRows.length===0 && <div className="well px-4 py-5 text-sm text-muted">No queued email campaigns.</div>}
           {pilotRows.map(q=>{ const status=q.batch_status==="cancelled"?"cancelled":q.batch_status==="draft"?"scheduled":q.queued||q.sending?"sending":q.unknown||q.failed?"failed":"complete"; return <div key={q.id} className="card p-3.5 text-[13px]">
@@ -103,3 +118,4 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
     </Page>
   );
 }
+
