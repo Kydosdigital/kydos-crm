@@ -1,5 +1,6 @@
 "use server";
 
+import { payLink } from "@/lib/billing";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -806,52 +807,6 @@ export async function toggleTaskBoard(fd: FormData) {
   revalidatePath("/tasks");
 }
 
-// ───────── Invoices ─────────
-export async function createInvoice(fd: FormData) {
-  const { ws } = await requireStaff();
-  const db = await supabaseServer();
-  const contactId = String(fd.get("contact_id"));
-  const kind = fd.get("kind") === "estimate" ? "estimate" : "invoice";
-  const { count } = await db.from("invoices").select("id", { count: "exact", head: true }).eq("workspace_id", ws.id);
-  const number = `${kind === "estimate" ? "EST" : "INV"}-${String((count ?? 0) + 1).padStart(4, "0")}`;
-  if (!(await contactInWorkspace(db, ws.id, contactId))) redirect("/invoices?error=" + encodeURIComponent("Contact not found"));
-  const { data: c } = await db.from("contacts").select("email").eq("id", contactId).eq("workspace_id", ws.id).single();
-  const row = { workspace_id: ws.id, contact_id: contactId, number, kind, description: s(fd, "description") ?? "Services", amount_gbp: Number(fd.get("amount")) || 0, due_date: s(fd, "due_date") };
-  const { data: inv, error } = await db.from("invoices").insert(row).select("id").single();
-  if (error || !inv) redirect("/invoices?error=" + encodeURIComponent(error?.message ?? "Could not create"));
-  let note = "";
-  if (kind === "invoice") {
-    try {
-      const link = await (await import("@/lib/stripe")).createPayLink({ id: inv.id, number, description: row.description, amount_gbp: row.amount_gbp, email: c?.email });
-      if (link) await db.from("invoices").update({ pay_url: link.url, stripe_session_id: link.sessionId }).eq("id", inv.id);
-      else note = "Created without a payment link: add STRIPE_SECRET_KEY in Vercel.";
-    } catch (e) { note = "Stripe: " + String(e); }
-  }
-  await logActivity(ws.id, "user", `created ${kind} ${number}`, "invoice", inv.id);
-  redirect("/invoices" + (note ? `?error=${encodeURIComponent(note)}` : ""));
-}
-export async function sendInvoice(fd: FormData) {
-  const { ws } = await requireStaff();
-  const db = await supabaseServer();
-  const { data: inv } = await db.from("invoices").select("*").eq("id", String(fd.get("id"))).single();
-  if (!inv) return;
-  const { data: c } = await db.from("contacts").select("*").eq("id", inv.contact_id).single();
-  if (!c) return;
-  const due = inv.due_date ? ` Due ${inv.due_date}.` : "";
-  const body = inv.kind === "estimate"
-    ? `Hi ${c.first_name || "there"},\n\nHere is your estimate ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.\n\nReply to this email to accept it and we will get started.\n\nBest wishes,\n${ws.name}`
-    : `Hi ${c.first_name || "there"},\n\nInvoice ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.${due}\n\n${inv.pay_url ? `Pay securely online: ${inv.pay_url}` : "Reply to this email for payment details."}\n\nThank you,\n${ws.name}`;
-  const r = await sendEmail(ws, c, `${inv.kind === "estimate" ? "Estimate" : "Invoice"} ${inv.number} from ${ws.name}`, body);
-  if (r.ok) await db.from("invoices").update({ status: "sent" }).eq("id", inv.id);
-  revalidatePath("/invoices");
-}
-export async function setInvoiceStatus(fd: FormData) {
-  await requireStaff();
-  const status = String(fd.get("status"));
-  await (await supabaseServer()).from("invoices").update({ status, ...(status === "paid" ? { paid_at: new Date().toISOString() } : {}) }).eq("id", String(fd.get("id")));
-  revalidatePath("/invoices");
-}
-
 // ───────── Retainers (monthly card subscriptions) ─────────
 export async function createRetainer(fd: FormData) {
   const { ws } = await requireStaff();
@@ -866,7 +821,7 @@ export async function createRetainer(fd: FormData) {
   let note = "";
   try {
     const link = await (await import("@/lib/stripe")).createRetainerLink({ id: r.id, description: row.description, amount_gbp: row.amount_gbp, email: c?.email });
-    if (link) await db.from("retainers").update({ checkout_url: link.url }).eq("id", r.id);
+    if (link) await db.from("retainers").update({ checkout_url: payLink("retainer", r.id) }).eq("id", r.id);
     else note = "Created without a card link: add STRIPE_SECRET_KEY in Vercel.";
   } catch (e) { note = "Stripe: " + String(e); }
   await logActivity(ws.id, "user", "created retainer", "retainer", r.id, `£${row.amount_gbp}/month`);
@@ -876,7 +831,9 @@ export async function sendRetainerLink(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).single();
-  if (!r?.checkout_url) return;
+  if (!r?.checkout_url || r.status !== "pending") return;
+  r.checkout_url = payLink("retainer", r.id);
+  await db.from("retainers").update({ checkout_url: r.checkout_url }).eq("id", r.id);
   const { data: c } = await db.from("contacts").select("*").eq("id", r.contact_id).single();
   if (!c) return;
   const body = `Hi ${c.first_name || "there"},\n\nTo start your monthly plan (${r.description}, £${Number(r.amount_gbp).toFixed(2)} per month), please add your card using the secure button below. You will be charged each month automatically and can cancel any time by letting us know.\n\n[button: Set up monthly payment | ${r.checkout_url}]\n\nThank you,\n${ws.name}`;
@@ -889,7 +846,9 @@ export async function cancelRetainer(fd: FormData) {
   const db = await supabaseServer();
   const { data: r } = await db.from("retainers").select("*").eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).single();
   if (!r) return;
-  if (r.stripe_subscription_id) await (await import("@/lib/stripe")).cancelStripeSubscription(r.stripe_subscription_id);
+  if (r.stripe_subscription_id && !(await (await import("@/lib/stripe")).cancelStripeSubscription(r.stripe_subscription_id))) {
+    redirect("/retainers?error=" + encodeURIComponent("Stripe did not cancel the subscription, so the retainer is still active. Try again or cancel it in Stripe."));
+  }
   await db.from("retainers").update({ status: "cancelled" }).eq("id", r.id);
   await logActivity(ws.id, "user", "cancelled retainer", "retainer", r.id);
   revalidatePath("/retainers");

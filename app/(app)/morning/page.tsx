@@ -53,7 +53,7 @@ export default async function MorningActions() {
         .eq("workspace_id", ws.id)
         .in("status", ["awaiting_approval", "changes_requested"])
         .order("scheduled_at").limit(200),
-      db.from("invoices").select("id,number,amount_gbp,due_date", { count: "exact" })
+      db.from("invoices").select("id,number,amount_gbp,amount_paid,due_date", { count: "exact" })
         .eq("workspace_id", ws.id).eq("kind", "invoice").eq("status", "sent")
         .order("due_date", { ascending: true, nullsFirst: false }).limit(200),
     ]);
@@ -149,7 +149,7 @@ export default async function MorningActions() {
           {outstanding.slice(0, 8).map((invoice) => (
             <div key={invoice.id} className="flex items-center justify-between gap-3 border-b border-line py-2 text-[13px] last:border-0">
               <span className="font-medium text-ink">{invoice.number}</span>
-              <span className="text-muted">{gbp(Number(invoice.amount_gbp))}</span>
+              <span className="text-muted">{gbp(Number(invoice.amount_gbp) - Number(invoice.amount_paid))}</span>
             </div>
           ))}
           {!outstanding.length && <p className="text-[13px] text-muted">No sent invoices awaiting payment.</p>}
