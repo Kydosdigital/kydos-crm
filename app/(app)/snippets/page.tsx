@@ -2,14 +2,16 @@ import { requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { deleteSnippet, saveSnippet } from "../../actions";
 import { Plus, TextQuote } from "lucide-react";
-import { Card, CardTitle, EmptyState, Field, Page, PageHeader } from "@/components/ui";
+import { Alert, Card, CardTitle, EmptyState, Field, Page, PageHeader } from "@/components/ui";
 
-export default async function Snippets() {
+export default async function Snippets({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
   const { ws } = await requireStaff();
   const { data } = await (await supabaseServer()).from("snippets").select("*").eq("workspace_id", ws.id).order("name");
   return (
     <Page>
       <PageHeader title="Text snippets" description="Reusable replies for WhatsApp, SMS and email. They appear as one-click links under the message box on every contact." />
+      {error && <Alert tone="danger">{error}</Alert>}
       <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
         <div className="flex flex-col gap-3">
           {(data ?? []).length === 0 && <div className="card"><EmptyState icon={TextQuote} title="No snippets yet">Save a reply you type often, such as your pricing or opening hours.</EmptyState></div>}

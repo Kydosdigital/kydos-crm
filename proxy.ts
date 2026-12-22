@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 // Refreshes the Supabase session and sends signed-out visitors to /login.
-// Webhooks, cron, public forms and unsubscribe links are excluded by the matcher.
+// Webhooks, cron, public forms, confirmation links and unsubscribe links are excluded by the matcher.
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(
@@ -32,5 +32,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/|u/|f/|auth/|_next/|favicon.ico).*)"],
+  matcher: ["/((?!api/|u/|a/|f/|auth/|_next/|favicon.ico).*)"],
 };
+

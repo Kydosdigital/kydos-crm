@@ -2,7 +2,7 @@ import { ContactBilling } from "@/components/billing/contact-billing";
 import { notFound } from "next/navigation";
 import { requireWorkspace, currentRole } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
-import { callContact, addNote, addTag, addTask, createOpportunity, deleteContact, mergeContact, saveCustomValues, sendMessage, setBookingOutcome, toggleTask, updateContact } from "../../../actions";
+import { callContact, addNote, addTag, addTask, createOpportunity, deleteContact, mergeContact, saveCustomValues, sendMessage, setBookingOutcome, toggleTask, updateContact,updateMarketingContactProtection } from "../../../actions";
 import { Building2, CalendarCheck, CheckCircle2, Circle, History, KanbanSquare, ListChecks, Mail, MessageSquare, Pencil, Phone, PhoneCall, Send, ShieldCheck, SlidersHorizontal, StickyNote, Tag } from "lucide-react";
 import { Alert, Avatar, Badge, CardTitle, ChannelIcon, EmptyState, Field, Page, StatusBadge, channelLabel, dateTime, humanise, personName } from "@/components/ui";
 import { Modal } from "@/components/ui/modal";
@@ -17,16 +17,16 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
   const db = await supabaseServer();
   const [{ data: c }, { data: messages }, { data: notes }, { data: tasks }, { data: stages }, { data: templates }, { data: fields }, { data: bookings }, { data: snippets }, { data: calls }, { data: events }] = await Promise.all([
     db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).maybeSingle(),
-    db.from("messages").select("*").eq("contact_id", id).order("created_at"),
-    db.from("notes").select("*").eq("contact_id", id).order("created_at", { ascending: false }),
-    db.from("tasks").select("*").eq("contact_id", id).order("created_at", { ascending: false }),
+    db.from("messages").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at"),
+    db.from("notes").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }),
+    db.from("tasks").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }),
     db.from("stages").select("id,name,pipelines(name)").eq("workspace_id", ws.id).order("position"),
     db.from("email_templates").select("*").eq("workspace_id", ws.id).order("name"),
     db.from("custom_fields").select("*").eq("workspace_id", ws.id).order("label"),
-    db.from("bookings").select("*").eq("contact_id", id).order("start_time", { ascending: false }),
+    db.from("bookings").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("start_time", { ascending: false }),
     db.from("snippets").select("*").eq("workspace_id", ws.id).order("name"),
-    db.from("call_logs").select("*").eq("contact_id", id).order("created_at", { ascending: false }).limit(30),
-    db.from("message_events").select("*").eq("contact_id", id).order("created_at", { ascending: false }).limit(60),
+    db.from("call_logs").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(30),
+    db.from("message_events").select("*").eq("contact_id", id).eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(60),
   ]);
   const snip = (snippets ?? []).find((x) => x.id === snipId);
   const timeline = [
@@ -41,6 +41,7 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
   const { data: conn } = await (await import("@/lib/supabase/admin")).supabaseAdmin().from("mail_connections").select("account_email").eq("workspace_id", ws.id).maybeSingle();
   const { connection: google } = isStaff ? await googleConnectionStatus(ws.id) : { connection: null };
   if (!c) notFound();
+  const role=await currentRole(ws.id);
   if (isStaff) await (await import("@/lib/supabase/admin")).supabaseAdmin().from("messages").update({ read_at: new Date().toISOString() }).eq("workspace_id", ws.id).eq("contact_id", id).eq("direction", "in").is("read_at", null);
 
   const name = [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone;
@@ -59,8 +60,11 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               {c.company && <span className="inline-flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5 text-faint" aria-hidden />{c.company}</span>}
             </div>
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {c.marketing_suppressed && <Badge tone="danger">Marketing suppressed</Badge>}
+              {c.marketing_test_contact && <Badge tone="warning">Test contact</Badge>}
               {c.email_opt_out && <Badge tone="danger">Email opted out</Badge>}
               {c.sms_opt_out && <Badge tone="danger">SMS opted out</Badge>}
+              {(c.whatsapp_opt_out??c.sms_opt_out) && <Badge tone="danger">WhatsApp opted out</Badge>}
               {c.consent_note && <span className="inline-flex items-center gap-1 text-xs text-muted"><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Consent: {c.consent_note}</span>}
             </div>
           </div>
@@ -79,9 +83,19 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               <Field label="Consent note" className="col-span-2"><input name="consent_note" defaultValue={c.consent_note ?? ""} placeholder="Consent note" className="input" /></Field>
               <label className="check-row"><input type="checkbox" name="email_opt_out" defaultChecked={c.email_opt_out} className="checkbox" />Email opted out</label>
               <label className="check-row"><input type="checkbox" name="sms_opt_out" defaultChecked={c.sms_opt_out} className="checkbox" />SMS opted out</label>
+              <label className="check-row"><input type="checkbox" name="whatsapp_opt_out" defaultChecked={c.whatsapp_opt_out??c.sms_opt_out} className="checkbox" />WhatsApp opted out</label>
               <button className="btn btn-primary col-span-2 mt-1">Save changes</button>
             </form>
             <div className="mt-6 border-t border-line pt-5">
+              {(role==="owner"||role==="admin")&&<form action={updateMarketingContactProtection} className="flex flex-col gap-3 mb-5">
+                <p className="label">Marketing protection</p>
+                <input type="hidden" name="contact_id" value={c.id}/>
+                <label className="check-row"><input type="checkbox" name="marketing_suppressed" defaultChecked={c.marketing_suppressed} disabled={c.marketing_suppressed} className="checkbox"/>Never market to this contact (retained even after deletion)</label>
+                <label className="check-row"><input type="checkbox" name="marketing_test_contact" defaultChecked={c.marketing_test_contact} className="checkbox"/>Test contact, excluded from live automation and campaigns</label>
+                <Field label="Reason (required)"><input name="reason" required maxLength={250} className="input"/></Field>
+                <p className="text-xs text-muted">Suppression cannot be undone here. Do not mark a real customer&apos;s address as a test contact.</p>
+                <button className="btn btn-secondary">Save marketing protection</button>
+              </form>}
               <p className="label">Merge a duplicate</p>
               <form action={mergeContact} className="flex gap-2">
                 <input type="hidden" name="contact_id" value={c.id} />

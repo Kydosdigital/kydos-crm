@@ -28,14 +28,18 @@ export async function POST(req: Request) {
   };
   const status = map[event.type];
   if (status) {
+    const bookingStatus=event.type==="email.delivered"?"delivered":event.type==="email.bounced"?"bounced":"complained";
+    const booking=await db.rpc("record_booking_email_status",{p_provider:event.data.email_id,p_status:bookingStatus});
+    if(booking.error)return new Response("Receipt processing unavailable",{status:503});
     await db.from("messages").update({ status }).eq("provider_id", event.data.email_id);
     const { data: em } = await db.from("messages").select("id,workspace_id,contact_id").eq("provider_id", event.data.email_id).maybeSingle();
     if (em) await db.from("message_events").insert({ workspace_id: em.workspace_id, message_id: em.id, contact_id: em.contact_id, type: event.type === "email.delivered" ? "delivered" : event.type === "email.bounced" ? "bounced" : "complained" });
     if (event.type !== "email.delivered") {
       // Bounce or spam complaint: stop emailing this contact
-      const { data: m } = await db.from("messages").select("contact_id").eq("provider_id", event.data.email_id).maybeSingle();
-      if (m) await db.from("contacts").update({ email_opt_out: true }).eq("id", m.contact_id);
+      const { data: m } = await db.from("messages").select("contact_id,workspace_id").eq("provider_id", event.data.email_id).maybeSingle();
+      if (m) await db.from("contacts").update({ email_opt_out: true,...(event.type==="email.complained"?{marketing_suppressed:true}:{}) }).eq("id", m.contact_id).eq("workspace_id",m.workspace_id);
     }
   }
   return new Response("ok");
 }
+

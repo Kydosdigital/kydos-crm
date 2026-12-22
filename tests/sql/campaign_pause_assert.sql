@@ -1,0 +1,40 @@
+do $$
+declare w uuid:='10000000-0000-0000-0000-000000000001';other uuid:='10000000-0000-0000-0000-000000000002';actor uuid:=gen_random_uuid();c uuid:=gen_random_uuid();d uuid;b uuid;wa uuid;e public.campaign_batch_recipients%rowtype;r public.whatsapp_campaign_recipients%rowtype;mid uuid:=gen_random_uuid();
+begin
+ insert into contacts(id,workspace_id,email,phone,tags) values(c,w,'pause-fixture@example.invalid','+447700909999',array['pause-fixture']);
+ -- Remove prior due fixture batches so claim ordering is deterministic.
+ update campaign_batches set status='cancelled' where workspace_id=w and dispatch_key is not null and status in ('draft','prepared');
+ update whatsapp_campaign_batches set status='cancelled' where workspace_id=w and status in ('pending','prepared');
+ d:=save_marketing_campaign_draft(w,gen_random_uuid(),actor,'email','pause-fixture',null,'Test','Test',null,null,null);
+ perform transition_marketing_campaign_draft(w,d,actor,'approve');b:=release_marketing_campaign_draft(w,d,actor,'pilot');
+ if set_durable_campaign_pause(other,b,'email',true,actor) or not set_durable_campaign_pause(w,b,'email',true,actor) then raise exception 'Email pause scope failed';end if;
+ if prepare_due_pilot_email_campaign(w) is not null then raise exception 'Paused email prepared';end if;
+ perform set_durable_campaign_pause(w,b,'email',false,actor);
+ if prepare_due_pilot_email_campaign(w)<>b then raise exception 'Email resume did not prepare';end if;
+ select * into e from claim_pilot_email_recipient(w);
+ if e.id is null then raise exception 'No email claim';end if;
+ perform set_durable_campaign_pause(w,b,'email',true,actor);
+ if preflight_pilot_email_recipient(w,e.id,e.claim_token)<>'paused' or exists(select 1 from claim_pilot_email_recipient(w)) then raise exception 'Paused email remained eligible';end if;
+ insert into messages(id,workspace_id,contact_id,channel,direction,status,marketing_mode,marketing_campaign_draft_id) values(mid,w,c,'email','out','queued','live',d);
+ if reserve_marketing_dispatch(w,c,mid,'email','pause-fixture@example.invalid',false)<>'campaign_paused' then raise exception 'Final provider gate missed pause';end if;
+ if release_paused_campaign_claim(other,e.id,e.claim_token,'email') or not release_paused_campaign_claim(w,e.id,e.claim_token,'email') then raise exception 'Pause release fence failed';end if;
+ perform set_durable_campaign_pause(w,b,'email',false,actor);
+ select * into e from claim_pilot_email_recipient(w);
+ if e.id is null then raise exception 'Email recipient not resumed';end if;
+ perform finish_pilot_email_recipient(w,e.id,e.claim_token,'sent','pause-email-receipt');
+ if exists(select 1 from claim_pilot_email_recipient(w)) then raise exception 'Sent recipient replayed';end if;
+ wa:=save_marketing_campaign_draft(w,gen_random_uuid(),actor,'whatsapp','pause-fixture',null,null,'Test','synthetic_template','en_GB',null);
+ perform transition_marketing_campaign_draft(w,wa,actor,'approve');perform release_whatsapp_campaign(w,wa,actor);
+ perform set_durable_campaign_pause(w,wa,'whatsapp',true,actor);
+ if prepare_due_whatsapp_campaign(w) is not null then raise exception 'Paused WA prepared';end if;
+ perform set_durable_campaign_pause(w,wa,'whatsapp',false,actor);perform prepare_due_whatsapp_campaign(w);
+ select * into r from claim_whatsapp_campaign_recipient(w);
+ perform set_durable_campaign_pause(w,wa,'whatsapp',true,actor);
+ if preflight_whatsapp_campaign_recipient(w,r.id,r.claim_token)<>'paused' or not release_paused_campaign_claim(w,r.id,r.claim_token,'whatsapp') then raise exception 'WA pause claim failed';end if;
+ perform set_durable_campaign_pause(w,wa,'whatsapp',false,actor);
+ select * into r from claim_whatsapp_campaign_recipient(w);
+ if r.id is null or not cancel_whatsapp_campaign(w,wa) then raise exception 'WA resume or cancel failed';end if;
+ if release_paused_campaign_claim(w,r.id,r.claim_token,'whatsapp') then raise exception 'Cancelled claim requeued';end if;
+ if has_function_privilege('authenticated','set_durable_campaign_pause(uuid,uuid,text,boolean,uuid)','execute') then raise exception 'Browser pause RPC exposed';end if;
+end $$;
+select 'DURABLE_CAMPAIGN_PAUSE_PASS';

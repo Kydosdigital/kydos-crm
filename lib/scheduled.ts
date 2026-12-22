@@ -1,65 +1,62 @@
 import { supabaseAdmin } from "./supabase/admin";
-import { audience, deliver, type Channel } from "./campaign";
-import { fireTrigger } from "./automation";
+import { audience, deliver, CAP, type Channel } from "./campaign";
 import { logActivity } from "./log";
 
-/** Sends any scheduled bulk emails that are now due (capped at 90 per send to stay inside the free Resend limit). */
+/** Legacy scheduled sends are bounded and fail closed, rather than silently
+ * dropping part of an audience. A partial/uncertain result is not marked sent. */
 export async function processScheduledSends() {
   const db = supabaseAdmin();
-  const { data: due } = await db.from("scheduled_sends").select("*").eq("status", "scheduled").lte("send_at", new Date().toISOString()).limit(3);
-  let total = 0;
+  const { data: due,error: dueError } = await db.from("scheduled_sends").select("*").eq("status","scheduled").lte("send_at",new Date().toISOString()).limit(3);
+  if (dueError) throw new Error("Scheduled campaign lookup failed.");
+  let total=0;
   for (const s of due ?? []) {
-    const { data: claimed } = await db.from("scheduled_sends").update({ status: "sending" }).eq("id", s.id).eq("status", "scheduled").select("id");
+    const { data:claimed,error:claimError }=await db.from("scheduled_sends").update({status:"sending"}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","scheduled").select("id");
+    if (claimError) throw new Error("Scheduled campaign claim failed.");
     if (!claimed?.length) continue;
-    const { data: ws } = await db.from("workspaces").select("*").eq("id", s.workspace_id).single();
-    if (!ws) continue;
-    const ch = (s.channel ?? "email") as Channel;
-    const { people } = await audience(ws.id, { tag: s.tag, listId: s.list_id }, ch);
-    let sent = 0;
-    for (const c of people) if ((await deliver(ws, c, { channel: ch, subject: s.subject, body: s.body, wa_template: s.wa_template, wa_lang: s.wa_lang })).ok) sent++;
-    await db.from("scheduled_sends").update({ status: "sent", sent_count: sent }).eq("id", s.id);
-    if (s.repeat && s.repeat !== "none") {
-      // Queue the next occurrence. Cancelling that queued row stops the series.
-      const next = new Date(s.send_at);
-      if (s.repeat === "weekly") next.setUTCDate(next.getUTCDate() + 7);
-      else if (s.repeat === "fortnightly") next.setUTCDate(next.getUTCDate() + 14);
-      else next.setUTCMonth(next.getUTCMonth() + 1);
-      const { id: _id, created_at: _c, status: _s, sent_count: _n, ...rest } = s;
-      await db.from("scheduled_sends").insert({ ...rest, send_at: next.toISOString(), status: "scheduled", sent_count: 0 });
+    let sent=0;
+    let attempted=false;
+    try {
+      const {data:ws,error:workspaceError}=await db.from("workspaces").select("*").eq("id",s.workspace_id).single();
+      if (workspaceError || !ws) throw new Error("Workspace unavailable.");
+      const {data:d,error:draftError}=await db.from("marketing_campaign_drafts").select("id,status,delivery_kind,delivery_id,channel,source_tag,list_id,list_filter,subject,body,wa_template,wa_lang").eq("workspace_id",ws.id).eq("id",s.marketing_draft_id??"00000000-0000-0000-0000-000000000000").maybeSingle();
+      if(draftError||!d||d.status!=="released"||d.delivery_kind!=="legacy"||d.delivery_id!==s.id||d.channel!==s.channel||d.source_tag!==s.tag||d.list_id!==s.list_id||d.subject!==s.subject||d.body!==s.body||d.wa_template!==s.wa_template||d.wa_lang!==s.wa_lang)throw new Error("Schedule lacks a matching approved campaign release");
+      if(d.list_id){const {data:l,error:listError}=await db.from("smart_lists").select("filter").eq("workspace_id",ws.id).eq("id",d.list_id).maybeSingle();if(listError||!l||JSON.stringify(l.filter)!==JSON.stringify(d.list_filter))throw new Error("Approved audience changed");}
+      const ch=(s.channel ?? "email") as Channel;
+      const {emailPilotConfigured}=await import("./emailCampaignPilot");
+      if(ch==="whatsapp"&&(await import("./whatsappCampaignQueue")).whatsappQueueConfigured(ws.id))throw new Error("Legacy WhatsApp schedule requires review and recreation in the durable queue.");
+      if (ch==="email" && emailPilotConfigured(ws.id)) {
+        throw new Error("Legacy email schedule requires review and recreation in the queue pilot.");
+      }
+      const selection=await audience(ws.id,{tag:s.tag,listId:s.list_id},ch);
+      if (!selection.total || selection.total>CAP[ch]) throw new Error("Audience is empty or exceeds the safe legacy limit.");
+      let quotaReached=false;
+      for (const c of selection.people) {
+        attempted=true;
+        const result=await deliver(ws,c,{channel:ch,subject:s.subject,body:s.body,wa_template:s.wa_template,wa_lang:s.wa_lang},"live",{draftId:d.id});
+        if(result.ok)sent++;
+        else if(["rate_limited","rate_limited_daily"].includes(result.error)){quotaReached=true;break;}
+      }
+      const all=sent===selection.total;
+      const {error:finalError}=await db.from("scheduled_sends").update({status:all?"sent":"failed",sent_count:sent,last_error:all?null:quotaReached?"Sending limit reached. Remaining recipients were not sent. Review accepted recipients before recreating a campaign.":"Some provider outcomes failed or are unknown; review before resending."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
+      if (finalError) throw new Error("Campaign outcome could not be recorded.");
+      await logActivity(ws.id,"scheduler",all?"scheduled broadcast accepted":"scheduled broadcast requires review","broadcast",s.id,`${sent} of ${selection.total} accepted`);
+    } catch {
+      const {error}=await db.from("scheduled_sends").update({status:attempted?"failed":"blocked",sent_count:sent,last_error:attempted?"Partial or uncertain provider outcome; review before resending.":"Audience or schedule could not be safely evaluated. No recipients dispatched."}).eq("workspace_id",s.workspace_id).eq("id",s.id).eq("status","sending");
+      if (error) console.error("Scheduled campaign reconciliation required",s.id);
     }
-    await logActivity(ws.id, "scheduler", "scheduled broadcast sent", "broadcast", s.id, `${sent} sent`);
-    total += sent;
+    total+=sent;
   }
   return total;
 }
 
-/**
- * Date triggers. An automation with trigger "date_reached" and config {"field":"renewal_date","offset_days":-7}
- * enrols each contact once their custom date field plus the offset is today (checked once a day, from 08:00 London).
- * Use field "birthday" or any custom date field; recurring yearly if config.yearly is "1".
- */
+/** Atomic, tenant-scoped, bounded date enrolment. No legacy fallback. */
 export async function processDateTriggers() {
-  const db = supabaseAdmin();
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
-  const hour = Number(new Date().toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }));
-  if (hour < 8) return 0;
-  const { data: autos } = await db.from("automations").select("id,workspace_id,trigger_config,last_date_check").eq("trigger_type", "date_reached").eq("active", true);
-  let n = 0;
-  for (const a of autos ?? []) {
-    if (a.last_date_check === today) continue;
-    await db.from("automations").update({ last_date_check: today }).eq("id", a.id);
-    const cfg = (a.trigger_config ?? {}) as { field?: string; offset_days?: string | number; yearly?: string };
-    if (!cfg.field) continue;
-    const off = Number(cfg.offset_days) || 0;
-    const { data: people } = await db.from("contacts").select("id,custom").eq("workspace_id", a.workspace_id);
-    for (const c of people ?? []) {
-      const raw = String((c.custom ?? {})[cfg.field] ?? "");
-      if (!/^\d{4}-\d{2}-\d{2}/.test(raw)) continue;
-      const d = new Date(raw.slice(0, 10) + "T00:00:00Z");
-      d.setUTCDate(d.getUTCDate() + off);
-      const hit = cfg.yearly === "1" ? d.toISOString().slice(5, 10) === today.slice(5, 10) : d.toISOString().slice(0, 10) === today;
-      if (hit) { await fireTrigger(a.workspace_id, c.id, { type: "date_reached" }); n++; }
-    }
+  const {data,error}=await supabaseAdmin().rpc("process_due_date_triggers");
+  if (error || !Array.isArray(data)) throw new Error("Date-trigger scheduler could not be verified.");
+  let n=0;
+  for (const row of data) {
+    if (row.failed) console.error("Date-trigger enrolment needs review",row.automation_id);
+    else n+=Number(row.enrolled);
   }
   return n;
 }

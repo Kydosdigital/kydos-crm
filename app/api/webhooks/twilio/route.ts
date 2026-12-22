@@ -10,7 +10,10 @@ export async function POST(req: Request) {
   const raw = await req.text();
   const params = Object.fromEntries(new URLSearchParams(raw));
   const url = `${process.env.NEXT_PUBLIC_APP_URL}${new URL(req.url).pathname}${new URL(req.url).search}`;
-  const valid = twilio.validateRequest(process.env.TWILIO_AUTH_TOKEN!, req.headers.get("x-twilio-signature") ?? "", url, params);
+  // Without a token nothing can be verified: refuse like any other unsigned request instead of throwing a 500.
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  if (!token) return new Response("Invalid signature", { status: 403 });
+  const valid = twilio.validateRequest(token, req.headers.get("x-twilio-signature") ?? "", url, params);
   if (!valid) return new Response("Invalid signature", { status: 403 });
 
   const db = supabaseAdmin();
@@ -41,7 +44,7 @@ export async function POST(req: Request) {
 
   const body = params.Body ?? "";
   if (/^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*$/i.test(body)) {
-    await db.from("contacts").update({ sms_opt_out: true }).eq("id", contact.id);
+    await db.from("contacts").update(isWa?{whatsapp_opt_out:true,marketing_suppressed:true}:{sms_opt_out:true,marketing_suppressed:true}).eq("workspace_id",ws.id).eq("id", contact.id);
   }
   await db.from("messages").insert({
     workspace_id: ws.id,
@@ -52,6 +55,6 @@ export async function POST(req: Request) {
     status: "received",
     provider_id: params.MessageSid,
   });
-  await fireTrigger(ws.id, contact.id, { type: "reply_received" }, { channel: isWa ? "whatsapp" : "sms" });
+  if(!/^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*$/i.test(body))await fireTrigger(ws.id, contact.id, { type: "reply_received" }, { channel: isWa ? "whatsapp" : "sms",reply_text:body });
   return new Response("<Response/>", { headers: { "Content-Type": "text/xml" } });
 }

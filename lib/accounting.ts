@@ -94,7 +94,7 @@ export async function sendDocument(db: SupabaseClient, ws: Ws, id: string, intro
   const r = await sendEmail(ws, c, `${estimate ? "Estimate" : "Invoice"} ${inv.number} from ${ws.name}`, body);
   if (!r.ok) return { ok: false as const, error: "The email could not be sent. Check the contact and the email settings." };
   const patch = { status: "sent", sent_at: new Date().toISOString(), ...(!estimate && process.env.STRIPE_SECRET_KEY ? { pay_url: payLink("invoice", inv.id) } : {}) };
-  await db.from("invoices").update(patch).eq("id", inv.id);
+  await db.from("invoices").update(patch).eq("id", inv.id).eq("workspace_id", ws.id);
   return { ok: true as const };
 }
 

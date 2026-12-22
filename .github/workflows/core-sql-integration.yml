@@ -1,0 +1,234 @@
+name: Core migration chain and concurrency
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core-postgresql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: disposable-test-only
+          POSTGRES_DB: core_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d core_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:disposable-test-only@127.0.0.1:5432/core_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay exact migrations on disposable fixture
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/core_migrations_fixture.sql
+          for version in $(seq -w 28 39); do
+            files=(supabase/migrations/00"${version}"_*.sql)
+            test "${#files[@]}" -eq 1
+            test -f "${files[0]}"
+            psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "${files[0]}"
+          done
+      - name: Competing workers must not claim the same due step
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGAPPNAME=core-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
+            -c "begin; set local role service_role; select count(*) from claim_due_automation_runs(1); select pg_sleep(6); commit;" > /tmp/claim-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='core-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(PGAPPNAME=core-worker-two psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select count(*) from claim_due_automation_runs(1);")
+          test "$second" = 0
+          wait "$first"
+          grep -qx 1 /tmp/claim-one.txt
+          echo CORE_CONCURRENT_CLAIM_PASS
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/core_migrations_assert.sql
+      - name: Replay gated email dispatch migrations and test receipt and consent safety
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0040_email_campaign_pilot.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0041_legacy_campaign_status.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/email_campaign_pilot_assert.sql
+      - name: Concurrent enrolments create one active run
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0042_atomic_automation_enrolment.sql
+          args="'10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001'"
+          PGAPPNAME=enrol-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "begin; set local role service_role; select created from enrol_automation_once($args); select pg_sleep(6); commit;" > /tmp/enrol-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='enrol-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(PGAPPNAME=enrol-worker-two psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select created from enrol_automation_once($args);")
+          test "$second" = f
+          wait "$first"
+          grep -qx t /tmp/enrol-one.txt
+          echo AUTOMATION_CONCURRENT_ENROLMENT_PASS
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/automation_enrolment_assert.sql
+      - name: Smart-list email queue tests
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0043_smart_list_email_pilot.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/smart_list_email_pilot_assert.sql
+      - name: Atomic date trigger isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0044_atomic_date_triggers.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/date_triggers_assert.sql
+      - name: Agent draft dispatch isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0045_agent_draft_dispatch.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/agent_draft_dispatch_assert.sql
+      - name: Competing draft approvals acquire only one claim
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "insert into public.agent_drafts(id,workspace_id,contact_id,channel,body) values('91000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','email','Synthetic concurrency fixture');"
+          args="'10000000-0000-0000-0000-000000000001','91000000-0000-0000-0000-000000000001'"
+          PGAPPNAME=draft-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "begin; set local role service_role; select count(*) from public.claim_agent_draft($args); select pg_sleep(6); commit;" > /tmp/draft-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='draft-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(PGAPPNAME=draft-worker-two psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select count(*) from public.claim_agent_draft($args);")
+          test "$second" = 0
+          wait "$first"
+          grep -qx 1 /tmp/draft-one.txt
+          echo AGENT_DRAFT_CONCURRENT_CLAIM_PASS
+      - name: Marketing workflow tag transitions and guarded cleanup
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0046_marketing_workflow_controls.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_workflow_assert.sql
+      - name: Marketing import and outbound attribution schema
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0047_marketing_personalisation_and_import.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_import_assert.sql
+      - name: Verified WhatsApp inbound deduplication and opt-out
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0048_whatsapp_session_safety.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/whatsapp_session_assert.sql
+      - name: Confirmed marketing action isolation and idempotence
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0049_confirmed_marketing_actions.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_action_assert.sql
+      - name: Internal alert isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0050_workspace_notifications.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/notification_assert.sql
+      - name: Immediate waiting workflow exit and claim preservation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0051_immediate_workflow_exits.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/immediate_workflow_exit_assert.sql
+      - name: Marketing contact protection, retained suppression and test isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0052_marketing_contact_protection.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_protection_assert.sql
+      - name: Retained unsubscribe and customer STOP
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0053_retained_unsubscribe.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/retained_unsubscribe_assert.sql
+      - name: Campaign approval and atomic queue handoff
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0054_marketing_campaign_approval.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_approval_assert.sql
+      - name: Shared marketing sending quotas and concurrent reservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0055_marketing_dispatch_quotas.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_quota_assert.sql
+          args1="'10000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000011','email','quota-test@example.invalid',false"
+          args2="'10000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000001','94000000-0000-0000-0000-000000000012','email','quota-test@example.invalid',false"
+          PGAPPNAME=quota-worker-one psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "begin; set local role service_role; select reserve_marketing_dispatch($args1); select pg_sleep(6); commit;" > /tmp/quota-one.txt &
+          first=$!
+          trap 'kill "$first" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            active=$(psql "$DATABASE_URL" -X -qAt -c "select count(*) from pg_stat_activity where application_name='quota-worker-one' and wait_event='PgSleep'")
+            if [ "$active" = 1 ]; then ready=1; break; fi
+            sleep 0.1
+          done
+          test "$ready" = 1
+          second=$(psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "set role service_role; select reserve_marketing_dispatch($args2);")
+          test "$second" = rate_limited_daily
+          wait "$first"
+          grep -qx allowed /tmp/quota-one.txt
+          echo MARKETING_CONCURRENT_QUOTA_PASS
+      - name: Durable WhatsApp reply receipt, retry and isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0056_durable_whatsapp_reply_events.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_reply_assert.sql
+      - name: Explicit test-only campaign dispatch claims
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0057_campaign_test_dispatch.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_test_dispatch_assert.sql
+      - name: Durable WhatsApp campaign snapshot and fenced dispatch
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0058_durable_whatsapp_campaigns.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_whatsapp_campaign_assert.sql
+      - name: Durable signed email engagement receipt, dedupe and retry
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0059_durable_email_engagement.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_email_engagement_assert.sql
+      - name: Marketing operational health and workspace isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0060_marketing_operational_health.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_health_assert.sql
+      - name: Attributed live marketing performance, duplicate signal and test isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0061_marketing_message_attribution.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_performance_assert.sql
+      - name: Atomic booking lifecycle, duplicate protection and reminder exits
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0062_atomic_calcom_booking_events.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/atomic_calcom_booking_assert.sql
+      - name: Shared complete engagement-state smart-list predicates
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0063_engagement_smart_lists.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/engagement_smart_list_assert.sql
+      - name: Reviewed contact import identity isolation and atomic commit
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0064_reviewed_contact_import.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/reviewed_contact_import_assert.sql
+      - name: Transactional booking emails, default-off and lifecycle fences
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0065_transactional_booking_emails.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/booking_email_assert.sql
+      - name: Durable email reply receipt and channel-scoped processing
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0066_durable_email_replies.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_email_reply_assert.sql
+      - name: Pause and resume durable email and WhatsApp campaigns
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0067_pause_durable_campaigns.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_pause_assert.sql
+      - name: Finite recurring campaign approval, release and cancellation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0068_recurring_campaign_series.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_series_assert.sql
+      - name: Marketing booking attribution, test exclusion and duplicate protection
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0069_marketing_booking_attribution.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_booking_attribution_assert.sql

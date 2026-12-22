@@ -1,0 +1,12 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {readFileSync} from "node:fs";import {stripTypeScriptTypes} from "node:module";import {createHmac,timingSafeEqual} from "node:crypto";
+const code=stripTypeScriptTypes(readFileSync(new URL("../app/api/webhooks/calcom/route.ts",import.meta.url),"utf8")).replace(/^import .*;$/gm,"").replace(/^export /gm,"");
+function setup({duplicate=false,error=false}={}){
+ const calls=[];const q={select(){return q},eq(){return q},maybeSingle:async()=>({data:{id:"workspace"},error:null})};
+ const db={from(){return q},rpc:async(name,args)=>{calls.push({name,args});return {data:error?null:{created:!duplicate,contact_id:"contact"},error:error?{message:"unavailable"}:null};}};
+ const fn=new Function("createHmac","timingSafeEqual","supabaseAdmin","sendMetaEvent","notifyOwner","process",code+"\nreturn POST;")(createHmac,timingSafeEqual,()=>db,async()=>calls.push({name:"conversion"}),async()=>calls.push({name:"notify"}),{env:{CALCOM_WEBHOOK_SECRET:"synthetic-secret",CALCOM_WEBHOOK_WORKSPACE_SLUG:"test-workspace"}});
+ const call=(slug="test-workspace",sign=true)=>{const body=JSON.stringify({triggerEvent:"BOOKING_CREATED",payload:{uid:"synthetic",startTime:"2026-12-29T12:00:00Z",attendees:[{email:"test@example.invalid"}]}});return fn(new Request(`https://crm.invalid/api/webhooks/calcom?ws=${slug}`,{method:"POST",body,headers:{"x-cal-signature-256":sign?createHmac("sha256","synthetic-secret").update(body).digest("hex"):"wrong"}}));};
+ return {call,calls};
+}
+test("signed event bound to configured workspace, wrong route or signature cannot mutate",async()=>{const h=setup();assert.equal((await h.call("other")).status,403);assert.equal((await h.call("test-workspace",false)).status,403);assert.equal(h.calls.length,0);});
+test("atomic receipt precedes external notifications, duplicate cannot notify twice",async()=>{const h=setup();assert.equal((await h.call()).status,200);assert.deepEqual(h.calls.map(x=>x.name),["record_calcom_booking_event","notify","conversion"]);const retry=setup({duplicate:true});assert.equal((await retry.call()).status,200);assert.deepEqual(retry.calls.map(x=>x.name),["record_calcom_booking_event"]);});
+test("DB failure signals retry and no external effects",async()=>{const h=setup({error:true});assert.equal((await h.call()).status,503);assert.deepEqual(h.calls.map(x=>x.name),["record_calcom_booking_event"]);});

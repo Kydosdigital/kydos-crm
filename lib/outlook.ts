@@ -1,4 +1,5 @@
-import { fireTrigger } from "./automation";
+import {reserveMarketingDispatch,type MarketingMode} from "./marketingProtection";
+import {outlookInboxPages,outlookTextBody} from "./outlook-inbox";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 import { linkify, trackHtml } from "./tracking";
 import { supabaseAdmin } from "./supabase/admin";
@@ -56,11 +57,13 @@ export const exchangeCode = (code: string) =>
 
 async function accessToken(workspaceId: string) {
   const db = supabaseAdmin();
-  const { data } = await db.from("mail_connections").select("*").eq("workspace_id", workspaceId).maybeSingle();
+  const { data,error } = await db.from("mail_connections").select("*").eq("workspace_id", workspaceId).maybeSingle();
+  if(error)throw Error("Outlook connection could not be read");
   if (!data) return null;
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: decrypt(data.refresh_token_enc) });
   if (t.refresh_token) {
-    await db.from("mail_connections").update({ refresh_token_enc: encrypt(t.refresh_token) }).eq("workspace_id", workspaceId);
+    const saved=await db.from("mail_connections").update({refresh_token_enc:encrypt(t.refresh_token)},{count:"exact"}).eq("workspace_id",workspaceId).eq("refresh_token_enc",data.refresh_token_enc);
+    if(saved.error||saved.count!==1)throw Error("Outlook refresh checkpoint changed");
   }
   return { token: t.access_token, account: data.account_email as string, lastSynced: data.last_synced_at as string | null };
 }
@@ -76,21 +79,24 @@ export async function graphMe(token: string) {
 /** Sends a one-to-one email from the connected Outlook mailbox and logs it in the inbox. */
 export async function sendFromOutlook(
   ws: { id: string },
-  c: { id: string; email: string | null },
+  c: { id: string; email: string | null; email_opt_out?: boolean | null },
   subject: string,
   body: string,
+  marketingMode?:MarketingMode,
 ) {
   const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body };
   const db = supabaseAdmin();
   let msgId: string | undefined;
   try {
     if (!c.email) throw new Error("No email address");
+    if (c.email_opt_out) throw new Error("Contact opted out");
     const a = await accessToken(ws.id);
     if (!a) throw new Error("Outlook is not connected");
     const { data: row } = await db.from("messages").insert({ ...base, status: "queued" }).select("id").single();
     msgId = row?.id;
     const plain = linkify(body).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
     const html = msgId ? trackHtml(plain, msgId) : plain;
+    if(marketingMode){if(!msgId)throw new Error("Message audit record unavailable");const permit=await reserveMarketingDispatch(ws.id,c.id,msgId,"email",c.email,marketingMode);if(permit!=="allowed")throw new Error(permit);}
     const r = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
       method: "POST",
       headers: { Authorization: `Bearer ${a.token}`, "Content-Type": "application/json" },
@@ -110,50 +116,54 @@ export async function sendFromOutlook(
   }
 }
 
-type GraphMsg = {
-  id: string;
-  subject: string | null;
-  bodyPreview: string;
-  body?: { content: string; contentType: string };
-  receivedDateTime: string;
-  from?: { emailAddress?: { address?: string } };
-};
-
-/** Pulls new inbox mail since the last sync and stores messages from known contacts. */
-export async function syncInbox(workspaceId: string) {
-  const db = supabaseAdmin();
-  const a = await accessToken(workspaceId);
-  if (!a) return 0;
-  const since = a.lastSynced ?? new Date(Date.now() - 7 * 864e5).toISOString();
-  const started = new Date().toISOString();
-  const url =
-    `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc` +
-    `&$select=id,subject,bodyPreview,receivedDateTime,from&$filter=receivedDateTime ge ${since}`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${a.token}` } });
-  if (!r.ok) throw new Error(`Graph inbox ${r.status}: ${await r.text()}`);
-  const msgs = ((await r.json()).value ?? []) as GraphMsg[];
-  let stored = 0;
-  for (const m of msgs) {
-    const from = m.from?.emailAddress?.address?.toLowerCase();
-    if (!from || from === a.account.toLowerCase()) continue;
-    const { data: contact } = await db
-      .from("contacts").select("id").eq("workspace_id", workspaceId).ilike("email", from).maybeSingle();
-    if (!contact) continue;
-    const { error } = await db.from("messages").insert({
-      workspace_id: workspaceId, contact_id: contact.id, channel: "email", direction: "in",
-      subject: m.subject, body: m.bodyPreview, status: "received", provider_id: m.id, created_at: m.receivedDateTime,
-    });
-    if (!error) { stored++; await fireTrigger(workspaceId, contact.id, { type: "reply_received" }, { channel: "email" }); }
+/** Imported mail and its reply event are committed together before advancing the inbox checkpoint. */
+export async function syncInbox(workspaceId:string){
+ const db=supabaseAdmin(),a=await accessToken(workspaceId);
+ if(!a)return 0;
+ const {token,account,lastSynced}=a;
+ const now=Date.now(),since=new Date(lastSynced?Date.parse(lastSynced)-300_000:now-7*864e5).toISOString(),started=new Date(now).toISOString();
+ const signal=AbortSignal.timeout(35_000);
+ let stored=0,checkpoint=lastSynced;
+ async function markSynced(value:string){
+  if(checkpoint&&Date.parse(value)<=Date.parse(checkpoint))return;
+  const update=db.from("mail_connections").update({last_synced_at:value},{count:"exact"}).eq("workspace_id",workspaceId).eq("account_email",account);
+  const {error,count}=await (checkpoint?update.eq("last_synced_at",checkpoint):update.is("last_synced_at",null));
+  if(error||count!==1)throw Error("Outlook inbox checkpoint changed");
+  checkpoint=value;
+ }
+ for await(const page of outlookInboxPages(token,since,started,signal)){
+  for(const message of page){
+   signal.throwIfAborted();
+   const from=message.from?.emailAddress?.address?.trim().toLowerCase();
+   if(!from||from===account.toLowerCase()||from.includes("*"))continue;
+   const known=await db.from("messages").select("id").eq("workspace_id",workspaceId).eq("channel","email").eq("direction","in").eq("provider_id",message.id).limit(1);
+   if(known.error)throw Error("Could not check Outlook message identity");
+   if(known.data?.length)continue;
+   // Avoid loading message bodies for unknown or ambiguous CRM correspondents.
+   const pattern=from.replace(/[\\%_]/g,"\\$&");
+   const contacts=await db.from("contacts").select("email").eq("workspace_id",workspaceId).ilike("email",pattern).limit(2);
+   if(contacts.error)throw Error("Could not match Outlook sender");
+   if(contacts.data?.length!==1||contacts.data[0].email?.trim().toLowerCase()!==from)continue;
+   const content=await outlookTextBody(message,token,signal);
+   if(content===null)continue;
+   const body=content.text.length>500000?content.text.slice(0,499960)+"\n[Message truncated by CRM import limit]":content.text;
+   const result=await db.rpc("record_outlook_inbound",{p_workspace:workspaceId,p_sender:from,p_provider:message.id,p_received_at:message.receivedDateTime,p_subject:message.subject?.slice(0,2000)??null,p_body:body,p_automatic:content.automatic});
+   if(result.error||!["stored","duplicate","unmatched"].includes(result.data))throw Error("Outlook message receipt could not be committed");
+   if(result.data==="stored")stored++;
   }
-  await db.from("mail_connections").update({ last_synced_at: started }).eq("workspace_id", workspaceId);
-  return stored;
+  const last=page.at(-1);
+  if(last)await markSynced(last.receivedDateTime);
+ }
+ await markSynced(started);
+ return stored;
 }
 
 export async function syncAllInboxes() {
-  const { data } = await supabaseAdmin().from("mail_connections").select("workspace_id");
-  let total = 0;
+  const { data,error } = await supabaseAdmin().from("mail_connections").select("workspace_id");
+  if(error)return {stored:0,failed:1};
+  let total=0,failed=0;
   for (const row of data ?? []) {
-    try { total += await syncInbox(row.workspace_id); } catch (e) { console.error("outlook sync", e); }
+    try { total += await syncInbox(row.workspace_id); } catch { failed++;console.error("Outlook sync failed"); }
   }
-  return total;
+  return {stored:total,failed};
 }
