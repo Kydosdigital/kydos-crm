@@ -2,6 +2,7 @@ import { fireTrigger } from "./automation";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 import { linkify, trackHtml } from "./tracking";
 import { supabaseAdmin } from "./supabase/admin";
+import { outlookInboxPages, outlookTextBody } from "./outlook-inbox";
 
 const SCOPES = "offline_access User.Read Mail.Send Mail.ReadWrite";
 const tenant = () => process.env.MICROSOFT_TENANT_ID!;
@@ -56,11 +57,14 @@ export const exchangeCode = (code: string) =>
 
 async function accessToken(workspaceId: string) {
   const db = supabaseAdmin();
-  const { data } = await db.from("mail_connections").select("*").eq("workspace_id", workspaceId).maybeSingle();
+  const { data, error } = await db.from("mail_connections").select("*").eq("workspace_id", workspaceId).maybeSingle();
+  if (error) throw new Error("Outlook connection could not be read");
   if (!data) return null;
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: decrypt(data.refresh_token_enc) });
   if (t.refresh_token) {
-    await db.from("mail_connections").update({ refresh_token_enc: encrypt(t.refresh_token) }).eq("workspace_id", workspaceId);
+    const saved = await db.from("mail_connections").update({ refresh_token_enc: encrypt(t.refresh_token) })
+      .eq("workspace_id", workspaceId).eq("refresh_token_enc", data.refresh_token_enc);
+    if (saved.error) throw new Error("Could not save the refreshed Outlook credentials");
   }
   return { token: t.access_token, account: data.account_email as string, lastSynced: data.last_synced_at as string | null };
 }
@@ -110,42 +114,59 @@ export async function sendFromOutlook(
   }
 }
 
-type GraphMsg = {
-  id: string;
-  subject: string | null;
-  bodyPreview: string;
-  body?: { content: string; contentType: string };
-  receivedDateTime: string;
-  from?: { emailAddress?: { address?: string } };
-};
-
 /** Pulls new inbox mail since the last sync and stores messages from known contacts. */
 export async function syncInbox(workspaceId: string) {
   const db = supabaseAdmin();
   const a = await accessToken(workspaceId);
-  if (!a) return 0;
-  const since = a.lastSynced ?? new Date(Date.now() - 7 * 864e5).toISOString();
-  const started = new Date().toISOString();
-  const url =
-    `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime desc` +
-    `&$select=id,subject,bodyPreview,receivedDateTime,from&$filter=receivedDateTime ge ${since}`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${a.token}` } });
-  if (!r.ok) throw new Error(`Graph inbox ${r.status}: ${await r.text()}`);
-  const msgs = ((await r.json()).value ?? []) as GraphMsg[];
+  if (!a) return null;
+  const { account, lastSynced, token } = a;
+  const now = Date.now();
+  const since = new Date(lastSynced ? Date.parse(lastSynced) - 300_000 : now - 7 * 864e5).toISOString();
+  const started = new Date(now).toISOString();
+  const signal = AbortSignal.timeout(35_000);
   let stored = 0;
-  for (const m of msgs) {
-    const from = m.from?.emailAddress?.address?.toLowerCase();
-    if (!from || from === a.account.toLowerCase()) continue;
-    const { data: contact } = await db
-      .from("contacts").select("id").eq("workspace_id", workspaceId).ilike("email", from).maybeSingle();
-    if (!contact) continue;
-    const { error } = await db.from("messages").insert({
-      workspace_id: workspaceId, contact_id: contact.id, channel: "email", direction: "in",
-      subject: m.subject, body: m.bodyPreview, status: "received", provider_id: m.id, created_at: m.receivedDateTime,
-    });
-    if (!error) { stored++; await fireTrigger(workspaceId, contact.id, { type: "reply_received" }, { channel: "email" }); }
+  let checkpoint = lastSynced;
+  async function markSynced(value: string) {
+    if (checkpoint && Date.parse(value) <= Date.parse(checkpoint)) return;
+    const update = db.from("mail_connections").update({ last_synced_at: value }, { count: "exact" })
+      .eq("workspace_id", workspaceId).eq("account_email", account);
+    const { error, count } = await (checkpoint ? update.eq("last_synced_at", checkpoint) : update.is("last_synced_at", null));
+    if (error || count !== 1) throw new Error("Outlook inbox checkpoint changed");
+    checkpoint = value;
   }
-  await db.from("mail_connections").update({ last_synced_at: started }).eq("workspace_id", workspaceId);
+
+  for await (const page of outlookInboxPages(token, since, started, signal)) {
+    for (const message of page) {
+      signal.throwIfAborted();
+      const from = message.from?.emailAddress?.address?.toLowerCase();
+      if (!from || from === account.toLowerCase() || from.includes("*")) continue;
+      const known = await db.from("messages").select("id").eq("workspace_id", workspaceId)
+        .eq("provider_id", message.id).maybeSingle();
+      if (known.error) throw new Error("Could not check for an existing Outlook message");
+      if (known.data) continue;
+
+      const pattern = from.replace(/[\\%_]/g, "\\$&");
+      const contacts = await db.from("contacts").select("id,email").eq("workspace_id", workspaceId)
+        .ilike("email", pattern).limit(2);
+      if (contacts.error) throw new Error("Could not match Outlook sender");
+      const contact = contacts.data?.length === 1 ? contacts.data[0] : null;
+      if (!contact || contact.email?.toLowerCase() !== from) continue;
+      const body = await outlookTextBody(message, token, signal);
+      if (body === null) continue;
+      const { error } = await db.from("messages").insert({
+        workspace_id: workspaceId, contact_id: contact.id, channel: "email", direction: "in",
+        subject: message.subject, body, status: "received", provider_id: message.id, created_at: message.receivedDateTime,
+      });
+      if (error?.code === "23505") continue;
+      if (error) throw new Error("Could not store Outlook message");
+
+      stored++;
+      await fireTrigger(workspaceId, contact.id, { type: "reply_received" }, { channel: "email" });
+    }
+    const last = page.at(-1);
+    if (last) await markSynced(last.receivedDateTime);
+  }
+  await markSynced(started);
   return stored;
 }
 
@@ -153,7 +174,7 @@ export async function syncAllInboxes() {
   const { data } = await supabaseAdmin().from("mail_connections").select("workspace_id");
   let total = 0;
   for (const row of data ?? []) {
-    try { total += await syncInbox(row.workspace_id); } catch (e) { console.error("outlook sync", e); }
+    try { total += await syncInbox(row.workspace_id) ?? 0; } catch (e) { console.error("outlook sync", e); }
   }
   return total;
 }
