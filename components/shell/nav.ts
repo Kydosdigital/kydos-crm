@@ -1,5 +1,5 @@
 import {
-  Activity, Clock3, BarChart3, BookOpen, Bot, CalendarDays, CheckSquare, FileSignature, FileText, FormInput, Gauge, Inbox, KanbanSquare,
+  Activity, Bell, Clock3, BarChart3, BookOpen, Bot, CalendarDays, CheckSquare, FileSignature, FileText, FormInput, Gauge, Inbox, KanbanSquare,
   LineChart, ListFilter, Megaphone, Plug, Receipt, Repeat, Settings, TextQuote, Users, UsersRound, Workflow, LayoutTemplate, MessageCircle, PhoneCall,
   type LucideIcon,
 } from "lucide-react";
@@ -13,6 +13,7 @@ export const NAV: NavGroup[] = [
     label: null,
     items: [
       { href: "/inbox", label: "Inbox", icon: Inbox, keywords: "messages conversations replies" },
+      { href: "/notifications", label: "Notifications", icon: Bell, keywords: "alerts owner follow up" },
       { href: "/tasks", label: "Tasks", icon: CheckSquare, keywords: "to do follow up" },
       { href: "/morning", label: "Morning actions", icon: Clock3, keywords: "daily dashboard urgent leads tasks missed calls approvals invoices" },
     ],
@@ -83,3 +84,4 @@ export const NAV: NavGroup[] = [
 export const EXTRA_COMMANDS: NavItem[] = [
   { href: "/contacts/import", label: "Import contacts from CSV", icon: FileText, keywords: "upload gohighlevel" },
 ];
+

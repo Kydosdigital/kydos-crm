@@ -1,0 +1,9 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {stripTypeScriptTypes} from 'node:module';
+const code=stripTypeScriptTypes(readFileSync(new URL('../lib/notify.ts',import.meta.url),'utf8')).replace(/^import .*;$/gm,'').replace('export async function','async function');
+function harness({configured=true,insertError=false,emailError=false}={}){
+ const calls=[];const db={from(table){const q={select(){return q},eq(k,v){calls.push(['scope',table,k,v]);return q},single(){return Promise.resolve(table==='workspaces'?{data:{name:'Test',email_from:configured?'from@example.invalid':null,notify_email:'owner@example.invalid'}}:insertError?{error:'denied'}:{data:{id:'alert'}})},insert(row){calls.push(['insert',row]);return q},update(row){calls.push(['update',row]);return q},then(r){return Promise.resolve({error:null}).then(r)}};return q;}};
+ class Resend{emails={send:async payload=>{calls.push(['email',payload]);return emailError?{error:'rejected'}:{data:{id:'receipt'}};}}}
+ const fn=new Function('supabaseAdmin','Resend','process',code+'\nreturn notifyOwner;')(()=>db,Resend,{env:{RESEND_API_KEY:'fake'}});return {fn,calls};
+}
+test('notification persists even with email unconfigured, without SMS',async()=>{const h=harness({configured:false});assert.equal(await h.fn('workspace','Lead replied','Review inbox'),true);assert.equal(h.calls.find(x=>x[0]==='insert')[1].email_status,'not_configured');assert.equal(h.calls.some(x=>x[0]==='email'),false);});
+test('email provider error remains visible and unaudited send is prevented',async()=>{const h=harness({emailError:true});assert.equal(await h.fn('workspace','Lead replied','Follow up'),true);assert.equal(h.calls.find(x=>x[0]==='update')[1].email_status,'failed');const blocked=harness({insertError:true});assert.equal(await blocked.fn('workspace','Hi','Test'),false);assert.equal(blocked.calls.some(x=>x[0]==='email'),false);});

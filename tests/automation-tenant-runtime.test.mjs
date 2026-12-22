@@ -191,3 +191,14 @@ test("missing saved template never sends",async()=>{
  const h=setup({automation_steps:good({type:"send_email_template",config:{template:"Missing"}}),email_templates:good(null)});
  await h.processDueRuns();assert.equal(h.sends.length,0);
 });
+test("due task is created now and assigned only to an eligible workspace contact owner",async()=>{
+ const h=setup({automation_steps:good({type:"create_task",config:{title:"Call lead",due_hours:0,assignee:"contact_owner"}}),contacts:good({id:"contact-a",owner_id:"staff-a"}),workspace_members:good({user_id:"staff-a",role:"member"})});
+ await h.processDueRuns();const task=h.queries.find(q=>q.table==="tasks"&&q.op==="insert");assert.equal(task.value.assigned_to,"staff-a");assert.ok(Math.abs(Date.parse(task.value.due_at)-Date.now())<5000);assert.ok(has(h.queries.find(q=>q.table==="workspace_members"),"workspace_id","a"));
+});
+test("pipeline-specific opportunity creation scopes both lookup and duplicate check",async()=>{
+ const h=setup({automation_steps:good({type:"create_opportunity",config:{title:"Lead",stage:"Contacted",pipeline:"Marketing"}}),pipelines:good({id:"pipeline-a"}),opportunities:good([]),stages:good({id:"stage-a",pipeline_id:"pipeline-a"})});
+ await h.processDueRuns();assert.ok(has(h.queries.find(q=>q.table==="opportunities"&&q.op==="read"),"pipeline_id","pipeline-a"));assert.ok(has(h.queries.find(q=>q.table==="stages"),"pipeline_id","pipeline-a"));assert.equal(h.queries.find(q=>q.table==="opportunities"&&q.op==="insert").value.pipeline_id,"pipeline-a");
+});
+test("unknown explicit pipeline fails instead of moving another pipeline",async()=>{
+ const h=setup({automation_steps:good({type:"move_stage",config:{stage:"Contacted",pipeline:"Not found"}}),pipelines:good(null)});await h.processDueRuns();assert.equal(h.queries.some(q=>q.table==="opportunities"),false);assert.equal(h.queries.find(q=>q.table==="automation_runs"&&q.op==="update").value.status,"failed");
+});

@@ -27,9 +27,9 @@ const GROUPS: [string, [string, string][]][] = [
   ["CRM actions", [
     ["add_tag: x", "Add a tag"],
     ["remove_tag: x", "Remove a tag"],
-    ["create_task: title", "Add a task"],
-    ["move_stage: Stage name", "Move the opportunity"],
-    ["create_opportunity: Title | value | Stage", "New pipeline card"],
+    ["create_task: title | due hours | contact_owner", "Add due task, optionally assign contact owner"],
+    ["move_stage: Stage name | Pipeline name", "Move the opportunity"],
+    ["create_opportunity: Title | value | Stage | Pipeline name", "New pipeline card"],
     ["assign_owner: teammate@email.com", "Or round_robin"],
     ["set_field: key = value", "Set a custom field"],
     ["enrol: Other automation name", "Start another automation"],

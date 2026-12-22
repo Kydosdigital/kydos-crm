@@ -1,5 +1,6 @@
 import { LogOut } from "lucide-react";
 import { getWorkspaces, currentRole } from "@/lib/workspace";
+import {supabaseAdmin} from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 import { ConfirmHost } from "@/components/shell/confirm-host";
 import { ToastHost } from "@/components/shell/toast-host";
@@ -29,9 +30,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     counts["/inbox"] = new Set((msgs.data ?? []).map((m) => m.contact_id)).size;
     counts["/tasks"] = tasks.count ?? 0;
     counts["/agent"] = drafts.count ?? 0;
+    if(role==="owner"||role==="admin"){const {count}=await supabaseAdmin().from("workspace_notifications").select("id",{count:"exact",head:true}).eq("workspace_id",active.id).is("reviewed_at",null);counts["/notifications"]=count??0;}
   }
   const CLIENT_PAGES = ["/contacts", "/pipeline", "/reports", "/calendar", "/tasks"];
-  const hidden = role === "client" ? NAV.flatMap((g) => g.items.map((i) => i.href)).filter((h) => !CLIENT_PAGES.includes(h)) : role === "member" ? ["/team", "/settings", "/usage", "/integrations"] : [];
+  const hidden = role === "client" ? NAV.flatMap((g) => g.items.map((i) => i.href)).filter((h) => !CLIENT_PAGES.includes(h)) : role === "member" ? ["/team", "/settings", "/usage", "/integrations", "/notifications"] : [];
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
       <a href="#main" className="btn btn-primary sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50">Skip to content</a>
@@ -63,3 +65,4 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     </div>
   );
 }
+

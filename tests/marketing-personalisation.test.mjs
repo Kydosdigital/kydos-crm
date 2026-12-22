@@ -30,3 +30,6 @@ test("malformed CSV, unknown mappings, conflicting headers and impossible dates 
  assert.throws(()=>compileContactImport(["email","custom.unknown"],[]),/Unknown/);
  assert.throws(()=>compileContactImport(["email","date added"],[])(["x@example.invalid","2026-02-31"],empty),/Invalid/);
 });
+test('task due offsets and explicit pipeline names survive editor round trip',()=>{
+ for(const line of ['create_task: Call lead | 0 | contact_owner','create_opportunity: Lead | 0 | Contacted | Marketing','move_stage: Engaged | Marketing']) assert.deepEqual(parseSteps(stepsToText(parseSteps(line))),parseSteps(line));
+});

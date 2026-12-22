@@ -245,6 +245,12 @@ async function advance(run: Run) {
 
   // Confirm the lease and unchanged parents immediately before the step.
   await assertClaim(run);
+  const pipelineId=async()=>{
+    if(!cfg.pipeline)return null;
+    const {data:p}=checked(await db.from("pipelines").select("id").eq("workspace_id",ws.id).eq("name",String(cfg.pipeline)).maybeSingle());
+    if(!p)throw new Error("Specified pipeline was not found in this workspace.");
+    return p.id as string;
+  };
   switch (step.type) {
     case "send_email":
     case "send_email_template": {
@@ -269,14 +275,28 @@ async function advance(run: Run) {
       checked(await db.rpc("mutate_workflow_tags",{p_workspace:ws.id,p_contact:contact.id,p_add:[],p_remove:[String(cfg.tag)]}));
       break;
     case "move_stage": {
-      const q = db.from("stages").select("id,pipeline_id").eq("workspace_id", ws.id);
-      const { data: stage } = checked(await (cfg.stage_id ? q.eq("id", String(cfg.stage_id)) : q.ilike("name", String(cfg.stage ?? ""))).limit(1).maybeSingle());
+      const pipeline=await pipelineId();
+      let q = db.from("stages").select("id,pipeline_id").eq("workspace_id", ws.id);
+      if(pipeline)q=q.eq("pipeline_id",pipeline);
+      const selection=cfg.stage_id?q.eq("id",String(cfg.stage_id)):pipeline?q.eq("name",String(cfg.stage??"")):q.ilike("name",String(cfg.stage??""));
+      const {data:stage}=checked(await (pipeline?selection:selection.limit(1)).maybeSingle());
+      if(pipeline&&!stage)throw new Error("Specified stage was not found in the selected pipeline.");
       if (stage) checked(await db.from("opportunities").update({ stage_id: stage.id }).eq("workspace_id", ws.id).eq("contact_id", contact.id).eq("pipeline_id", stage.pipeline_id).eq("status", "open"));
       break;
     }
-    case "create_task":
-      checked(await db.from("tasks").insert({ workspace_id: ws.id, contact_id: contact.id, title: render(String(cfg.title ?? "Follow up"), contact) }));
+    case "create_task": {
+      const hours=cfg.due_hours===undefined?null:Number(cfg.due_hours);
+      if(hours!==null&&(!Number.isFinite(hours)||hours<0||hours>8760))throw new Error("Task due hours must be between 0 and 8760.");
+      let assigned_to:string|null=null;
+      if(cfg.assignee==="contact_owner"&&contact.owner_id){
+        const {data:member}=checked(await db.from("workspace_members").select("user_id,role").eq("workspace_id",ws.id).eq("user_id",contact.owner_id).maybeSingle());
+        if(member&&["owner","admin","member"].includes(member.role))assigned_to=member.user_id;
+      }
+      const title=render(String(cfg.title??"Follow up"),contact);
+      if(!title.trim()||title.length>240)throw new Error("Task title must be 1 to 240 characters.");
+      checked(await db.from("tasks").insert({workspace_id:ws.id,contact_id:contact.id,title,...(hours===null?{}:{due_at:new Date(Date.now()+hours*3600000).toISOString()}),...(assigned_to?{assigned_to}:{})}));
       break;
+    }
     case "send_whatsapp":
       requireAccepted(await sendWhatsAppTemplate(ws, contact, String(cfg.template), ((cfg.vars as unknown as string[]) ?? []).map((v) => render(String(v), contact)), String(cfg.lang ?? "en_GB"),{runId:run.id,stepPosition:run.step_position}), "WhatsApp");
       break;
@@ -284,10 +304,16 @@ async function advance(run: Run) {
       await notifyOwner(ws.id, render(String(cfg.subject ?? "Automation notification"), contact), render(String(cfg.body ?? ""), contact) + `\n\nContact: ${[contact.first_name, contact.last_name, contact.email, contact.phone].filter(Boolean).join(", ")}`);
       break;
     case "create_opportunity": {
-      const { data: open } = checked(await db.from("opportunities").select("id").eq("workspace_id", ws.id).eq("contact_id", contact.id).eq("status", "open").limit(1));
-      if (open?.length) break;
-      const sq = db.from("stages").select("id,pipeline_id").eq("workspace_id", ws.id);
-      const { data: stage } = checked(await (cfg.stage ? sq.ilike("name", String(cfg.stage)) : sq.order("position")).limit(1).maybeSingle());
+      const pipeline=await pipelineId();
+      let oq=db.from("opportunities").select("id").eq("workspace_id",ws.id).eq("contact_id",contact.id).eq("status","open");
+      if(pipeline)oq=oq.eq("pipeline_id",pipeline);
+      const {data:open}=checked(await oq.limit(1));
+      if(open?.length)break;
+      let sq=db.from("stages").select("id,pipeline_id").eq("workspace_id",ws.id);
+      if(pipeline)sq=sq.eq("pipeline_id",pipeline);
+      const selection=cfg.stage?(pipeline?sq.eq("name",String(cfg.stage)):sq.ilike("name",String(cfg.stage))):sq.order("position");
+      const {data:stage}=checked(await (pipeline&&cfg.stage?selection:selection.limit(1)).maybeSingle());
+      if(pipeline&&!stage)throw new Error("No matching stage in selected pipeline.");
       if (stage) checked(await db.from("opportunities").insert({ workspace_id: ws.id, contact_id: contact.id, pipeline_id: stage.pipeline_id, stage_id: stage.id, title: render(String(cfg.title ?? "New opportunity"), contact), value: Number(cfg.value ?? 0) || 0 }));
       break;
     }

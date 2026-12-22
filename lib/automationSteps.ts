@@ -17,11 +17,11 @@ export function parseSteps(text: string): StepRow[] {
     else if (t === "send_sms") config = { body: dec(arg) };
     else if (t === "wait") config = { hours: Number(arg) || 24 };
     else if (t === "add_tag" || t === "remove_tag") config = { tag: arg };
-    else if (t === "create_task") config = { title: arg };
-    else if (t === "create_opportunity") { const [title, value, stage] = arg.split("|").map((x) => x.trim()); config = { title: title || "New opportunity", value: Number(value) || 0, stage: stage || undefined }; }
+    else if (t === "create_task") {const [title,hours,owner] = arg.split("|").map(x=>x.trim());config={title,...(hours?{due_hours:hours}:{}),...(owner==="contact_owner"?{assignee:owner}:{})};}
+    else if (t === "create_opportunity") { const [title, value, stage,pipeline] = arg.split("|").map((x) => x.trim()); config = { title: title || "New opportunity", value: Number(value) || 0, stage: stage || undefined,...(pipeline?{pipeline}:{}) }; }
     else if (t === "wait_weekday") config = { hour: Number(arg) || 9 };
     else if (t === "enrol") config = { automation: arg };
-    else if (t === "move_stage") config = { stage: arg };
+    else if (t === "move_stage") {const [stage,pipeline]=arg.split("|").map(x=>x.trim());config={stage,...(pipeline?{pipeline}:{})};}
     else if (t === "skip_if" || t === "skip_unless") { const [cond, n] = arg.split("|").map((x) => x.trim()); config = { cond, n: Number(n) || 1 }; }
     else if (t === "wait_until") { const [cond, hours] = arg.split("|").map((x) => x.trim()); config = { cond, hours: Number(hours) || 24 }; }
     else if (t === "wait_before") { const [hours, skip] = arg.split("|").map((x) => x.trim()); config = { hours: Number(hours) || 24, skip: Number(skip) || 0 }; }
@@ -45,11 +45,11 @@ export function stepsToText(steps: StepRow[]): string {
       case "send_sms": return `send_sms: ${enc(g("body"))}`;
       case "wait": return `wait: ${g("hours")}`;
       case "add_tag": case "remove_tag": return `${t}: ${g("tag")}`;
-      case "create_task": return `create_task: ${g("title")}`;
-      case "create_opportunity": return `create_opportunity: ${g("title")} | ${g("value")} | ${g("stage")}`;
+      case "create_task": return `create_task: ${g("title")}${g("due_hours")||g("assignee")?` | ${g("due_hours")} | ${g("assignee")}`:""}`;
+      case "create_opportunity": return `create_opportunity: ${g("title")} | ${g("value")} | ${g("stage")}${g("pipeline")?` | ${g("pipeline")}`:""}`;
       case "wait_weekday": return `wait_weekday: ${g("hour")}`;
       case "enrol": return `enrol: ${g("automation")}`;
-      case "move_stage": return `move_stage: ${g("stage")}`;
+      case "move_stage": return `move_stage: ${g("stage")}${g("pipeline")?` | ${g("pipeline")}`:""}`;
       case "skip_if": case "skip_unless": return `${t}: ${g("cond")} | ${g("n")}`;
       case "wait_until": return `wait_until: ${g("cond")} | ${g("hours")}`;
       case "wait_before": return `wait_before: ${g("hours")} | ${g("skip")}`;

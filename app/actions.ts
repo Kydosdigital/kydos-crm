@@ -1155,3 +1155,10 @@ export async function disableMarketingAction(fd:FormData){
  if(error)redirect("/templates?error=Action%20could%20not%20be%20disabled");
  revalidatePath("/templates");redirect("/templates");
 }
+
+export async function reviewWorkspaceNotification(fd:FormData){
+ const {ws}=await requireAdmin();
+ const {error}=await supabaseAdmin().from("workspace_notifications").update({reviewed_at:new Date().toISOString()}).eq("workspace_id",ws.id).eq("id",String(fd.get("id")??"")).is("reviewed_at",null);
+ if(error)redirect("/notifications?error=Unable%20to%20review%20notification");
+ revalidatePath("/notifications");
+}
