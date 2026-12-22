@@ -545,7 +545,7 @@ export async function testMarketingCampaign(fd:FormData){
  const db=supabaseAdmin();const {data:claim,error}=await db.rpc("claim_marketing_campaign_test",{p_workspace:ws.id,p_draft:String(fd.get("id")??""),p_contact:String(fd.get("test_contact")??""),p_actor:user.user.id,p_key:String(fd.get("test_key")??"")});
  if(error||!claim?.id||!claim.contact||!claim.draft)redirect("/broadcast?error=Test%20send%20blocked%20or%20already%20attempted");
  let accepted=false;
- try{const {deliver}=await import("@/lib/campaign");accepted=(await deliver(ws,claim.contact,claim.draft,"test")).ok;}catch{console.error("Test dispatch not confirmed",claim.id);}
+ try{const {deliver}=await import("@/lib/campaign");accepted=(await deliver(ws,claim.contact,claim.draft,"test",{draftId:claim.draft.id,testAttemptId:claim.id})).ok;}catch{console.error("Test dispatch not confirmed",claim.id);}
  const result=await db.rpc("finish_marketing_campaign_test",{p_workspace:ws.id,p_attempt:claim.id,p_actor:user.user.id,p_accepted:accepted});
  if(result.error||result.data!==true||!accepted)redirect("/broadcast?error=Test%20send%20not%20confirmed.%20Review%20the%20message%20record%20before%20retrying.");
  redirect("/broadcast?test_accepted=1");

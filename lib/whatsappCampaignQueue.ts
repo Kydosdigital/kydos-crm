@@ -37,7 +37,7 @@ export async function processWhatsAppQueue(limit=5){
    else if(d?.status==="released"&&d.channel==="whatsapp"&&d.delivery_kind==="whatsapp_queue"&&d.wa_template&&d.wa_lang&&whatsappQueueEnabled(workspace)){
     const vars=String(d.body??"").split("\n").map(v=>render(v.trim(),c)).filter(Boolean);
     attempted=true;
-    const result=await sendWhatsAppTemplate(ws,c,d.wa_template,vars,d.wa_lang,undefined,"live");
+    const result=await sendWhatsAppTemplate(ws,c,d.wa_template,vars,d.wa_lang,undefined,"live",{draftId:claim.batch_id});
     if(result.ok&&result.providerId){outcome="sent";providerId=result.providerId;}
     else if(!result.ok&&["rate_limited","rate_limited_daily"].includes(result.error)){outcome="deferred";daily=result.error==="rate_limited_daily";}
     else if(!result.ok&&result.error==="blocked")outcome="excluded";

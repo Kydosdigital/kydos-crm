@@ -32,7 +32,7 @@ export async function processScheduledSends() {
       let quotaReached=false;
       for (const c of selection.people) {
         attempted=true;
-        const result=await deliver(ws,c,{channel:ch,subject:s.subject,body:s.body,wa_template:s.wa_template,wa_lang:s.wa_lang});
+        const result=await deliver(ws,c,{channel:ch,subject:s.subject,body:s.body,wa_template:s.wa_template,wa_lang:s.wa_lang},"live",{draftId:d.id});
         if(result.ok)sent++;
         else if(["rate_limited","rate_limited_daily"].includes(result.error)){quotaReached=true;break;}
       }

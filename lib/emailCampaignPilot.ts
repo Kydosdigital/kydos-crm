@@ -86,7 +86,7 @@ export async function processEmailPilot(limit = 5) {
         // Strict message logging before touching the provider. Only a confirmed
         // provider receipt permits the recipient to be marked sent.
         providerAttempted = true;
-        const sent = await sendEmail(ws,recipient,render(batch.dispatch_subject,recipient),render(batch.dispatch_body,recipient), {requireReceipt:true,marketingMode:"live"});
+        const sent = await sendEmail(ws,recipient,render(batch.dispatch_subject,recipient),render(batch.dispatch_body,recipient), {requireReceipt:true,marketingMode:"live",campaign:{draftId:batch.dispatch_key}});
         if(!sent.ok&&["rate_limited","rate_limited_daily"].includes(sent.error)){
           const {data:deferred}=checked(await db.rpc("defer_pilot_email_recipient",{p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token,p_daily:sent.error==="rate_limited_daily"}));
           if(deferred!==true)throw new Error("Quota deferral claim lost");

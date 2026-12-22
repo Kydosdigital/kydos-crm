@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "./supabase/admin";
 import { sendEmail, sendSms, render } from "./messaging";
 import { sendWhatsAppTemplate } from "./whatsapp";
-import {eligibleMarketingContacts,type MarketingMode} from "./marketingProtection";
+import {eligibleMarketingContacts,type MarketingMode,type CampaignAttribution} from "./marketingProtection";
 import { matchList } from "./lists";
 
 export type Channel = "email" | "sms" | "whatsapp";
@@ -30,9 +30,9 @@ export async function audience(wsId: string, a: { tag?: string | null; listId?: 
 export type Message = { channel: Channel; subject?: string | null; body?: string | null; wa_template?: string | null; wa_lang?: string | null };
 
 /** Sends one campaign message to one contact. SMS gets an opt-out line; WhatsApp must be an approved template, whose variables come from the body (one per line). */
-export async function deliver(ws: Parameters<typeof sendEmail>[0], c: Contact, m: Message, mode:MarketingMode="live") {
-  if (m.channel === "email") return sendEmail(ws, c, render(m.subject ?? "", c), render(m.body ?? "", c),{requireReceipt:true,marketingMode:mode});
-  if (m.channel === "sms") return sendSms(ws, c, `${render(m.body ?? "", c)}\nReply STOP to opt out`, "sms",mode);
+export async function deliver(ws: Parameters<typeof sendEmail>[0], c: Contact, m: Message, mode:MarketingMode="live",campaign?:CampaignAttribution) {
+  if (m.channel === "email") return sendEmail(ws, c, render(m.subject ?? "", c), render(m.body ?? "", c),{requireReceipt:true,marketingMode:mode,campaign});
+  if (m.channel === "sms") return sendSms(ws, c, `${render(m.body ?? "", c)}\nReply STOP to opt out`, "sms",mode,campaign);
   const vars = (m.body ?? "").split("\n").map((v) => render(v.trim(), c)).filter(Boolean);
-  return sendWhatsAppTemplate(ws, c, m.wa_template ?? "", vars, m.wa_lang || "en_GB",undefined,mode);
+  return sendWhatsAppTemplate(ws, c, m.wa_template ?? "", vars, m.wa_lang || "en_GB",undefined,mode,campaign);
 }

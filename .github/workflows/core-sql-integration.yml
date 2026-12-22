@@ -196,3 +196,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0060_marketing_operational_health.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_health_assert.sql
+      - name: Attributed live marketing performance, duplicate signal and test isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0061_marketing_message_attribution.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_performance_assert.sql

@@ -24,3 +24,8 @@ export async function reserveMarketingDispatch(workspace:string,contact:string,m
  if(error||!["allowed","blocked","duplicate","rate_limited","rate_limited_daily"].includes(data))throw new Error("Marketing reservation unavailable");
  return data as MarketingReservation;
 }
+
+export type CampaignAttribution={draftId:string;testAttemptId?:string};
+export function marketingMessageFields(mode?:MarketingMode,campaign?:CampaignAttribution){
+ return {...(mode?{marketing_mode:mode}:{}),...(campaign?{marketing_campaign_draft_id:campaign.draftId,...(campaign.testAttemptId?{marketing_campaign_test_id:campaign.testAttemptId}:{})}:{})};
+}

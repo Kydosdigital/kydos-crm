@@ -1,3 +1,4 @@
+import MarketingPerformance from "./marketing-performance";
 import Link from "next/link";
 import { requireStaff } from "@/lib/workspace";
 import { Flame, Info } from "lucide-react";
@@ -41,8 +42,9 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
         {funnel("WhatsApp", a.whatsapp, "Read", "whatsapp")}
         {funnel("SMS", a.sms, "Opened", "sms")}
       </div>
-      <p className="mb-8 flex items-start gap-1.5 text-xs leading-relaxed text-muted"><Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />Email opens are indicative: Apple Mail and some gateways pre-load images, so we exclude opens within seconds of sending, but clicks and replies are the reliable signals.</p>
+      <p className="mb-8 flex items-start gap-1.5 text-xs leading-relaxed text-muted"><Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />Email opens are indicative: Apple Mail and some gateways pre-load images, so we exclude opens within seconds of sending, and some scanners also click links. Confirmed actions and replies provide stronger evidence of intent.</p>
 
+      <MarketingPerformance workspace={ws.id} days={Math.floor(days)}/>
       <Section title="Where contacts are now" className="mb-8">
         <div className="flex flex-wrap gap-3">
           {order.filter((s) => a.states.get(s)).map((s) => <div key={s} className="card min-w-36 px-4 py-3"><div className="tabular text-2xl font-semibold leading-none tracking-tight text-ink">{a.states.get(s)}</div><div className="mt-2"><Badge tone={TONE[s] ?? "neutral"} dot>{STATE_LABEL[s]}</Badge></div></div>)}
@@ -69,3 +71,4 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
     </Page>
   );
 }
+

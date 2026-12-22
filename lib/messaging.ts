@@ -3,7 +3,7 @@ import { Resend } from "resend";
 import { createHmac, timingSafeEqual } from "crypto";
 import { supabaseAdmin } from "./supabase/admin";
 import { trackHtml } from "./tracking";
-import {reserveMarketingDispatch,type MarketingMode} from "./marketingProtection";
+import {reserveMarketingDispatch,marketingMessageFields,type MarketingMode,type CampaignAttribution} from "./marketingProtection";
 import {actionSlugs,expandActionLinks} from "./marketingActionLinks";
 import { brandEmail, brandText } from "./emailBrand";
 
@@ -70,8 +70,8 @@ async function log(row: Record<string, unknown>) {
   await supabaseAdmin().from("messages").insert(row);
 }
 
-export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; marketingMode?:MarketingMode; automation?: {runId:string;stepPosition:number} }) {
-  const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body,...(options?.automation?{automation_run_id:options.automation.runId,automation_step_position:options.automation.stepPosition}:{}) };
+export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; marketingMode?:MarketingMode; campaign?:CampaignAttribution; automation?: {runId:string;stepPosition:number} }) {
+  const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body,...marketingMessageFields(options?.marketingMode,options?.campaign),...(options?.automation?{automation_run_id:options.automation.runId,automation_step_position:options.automation.stepPosition}:{}) };
   if (!c.email || c.email_opt_out) {
     await log({ ...base, status: "failed", error: c.email ? "Contact opted out" : "No email address" });
     return { ok: false as const, error: "blocked" };
@@ -113,7 +113,7 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
     });
     if (error) throw new Error(error.message);
     if (options?.requireReceipt && !data?.id) throw new Error("Provider acknowledgement uncertain; do not retry.");
-    if (row) await db.from("messages").update({ status: "sent", provider_id: data?.id }).eq("id", row.id).eq("workspace_id", ws.id);
+    if (row) { const {error:receiptError}=await db.from("messages").update({ status: "sent", provider_id: data?.id }).eq("id", row.id).eq("workspace_id", ws.id);if(options?.requireReceipt&&receiptError)throw new Error("Provider receipt could not be saved"); }
     return { ok: true as const, providerId: data?.id ?? null };
   } catch (e) {
     if (row) await db.from("messages").update({ status: "failed", error: options?.requireReceipt ? "Provider outcome uncertain; do not automatically retry." : String(e) }).eq("id", row.id).eq("workspace_id", ws.id);
@@ -121,8 +121,8 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
   }
 }
 
-export async function sendSms(ws: Workspace, c: Contact, body: string, channel: "sms" | "whatsapp" = "sms", marketingMode?:MarketingMode) {
-  const base = { workspace_id: ws.id, contact_id: c.id, channel, direction: "out", body };
+export async function sendSms(ws: Workspace, c: Contact, body: string, channel: "sms" | "whatsapp" = "sms", marketingMode?:MarketingMode,campaign?:CampaignAttribution) {
+  const base = { workspace_id: ws.id, contact_id: c.id, channel, direction: "out", body,...marketingMessageFields(marketingMode,campaign) };
   const from = channel === "whatsapp" ? ws.whatsapp_from : ws.sms_from;
   if (!c.phone || c.sms_opt_out) {
     await log({ ...base, status: "failed", error: c.phone ? "Contact opted out" : "No phone number" });
