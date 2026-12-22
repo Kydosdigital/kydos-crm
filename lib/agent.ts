@@ -23,7 +23,7 @@ export async function draftFor(ws: Ws, contactId: string, state: State) {
   const [{ data: contact }, { data: kb }, { data: msgs }, { data: events }] = await Promise.all([
     db.from("contacts").select("*").eq("id", contactId).eq("workspace_id", ws.id).single(),
     db.from("knowledge_items").select("kind,title,body").eq("workspace_id", ws.id).eq("active", true),
-    db.from("messages").select("channel,direction,subject,body,status,created_at").eq("contact_id", contactId).order("created_at", { ascending: false }).limit(12),
+    db.from("messages").select("channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).eq("contact_id", contactId).eq("google_workspace_import", false).order("created_at", { ascending: false }).limit(12),
     db.from("message_events").select("type,url,machine,created_at").eq("contact_id", contactId).order("created_at", { ascending: false }).limit(20),
   ]);
   if (!contact) return { ok: false as const, error: "Contact not found" };

@@ -1,0 +1,14 @@
+# Google Workspace staging setup
+
+Kydos CRM connects a shared mailbox and shows busy periods from its primary Google Calendar. Connect as a workspace owner or admin. Staff can send one-to-one Gmail from a contact or the inbox and see imported correspondence. Use a mailbox dedicated to the selected workspace.
+
+1. In the Kydos Google Cloud project, enable the Gmail API and Google Calendar API. Create a Web application OAuth client for staging. Register `https://kydos-crm-staging.vercel.app/api/auth/google-workspace/callback` as the redirect URI and add the staging mailbox as a test user if the consent app is in Testing.
+2. Add `GOOGLE_WORKSPACE_CLIENT_ID`, `GOOGLE_WORKSPACE_CLIENT_SECRET` and `GOOGLE_WORKSPACE_TOKEN_KEY` to the staging Vercel project. Set `NEXT_PUBLIC_APP_URL` to the staging origin. Generate a unique 32-byte token key with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"` and store it directly in the deployment secret store. Keep an existing token key when redeploying because it is required to read existing connections. Use separate OAuth credentials and a separate token key when provisioning production.
+3. Apply `20261222090000_google_workspace_connections.sql` to the CRM staging database before deploying the branch.
+4. Open Settings → Google Workspace in staging. Connect the test account and grant Gmail read, Gmail send and Calendar free/busy permissions. Confirm the address and workspace shown after consent.
+5. With synthetic CRM contacts, send a test email from the Inbox, reply from the synthetic contact’s mailbox, then use **Sync Gmail now**. Check repeat sync does not duplicate the message. Confirm an unrelated sender, a sender matched to multiple contacts, and a second workspace receive no imported message. Test owner, staff and client visibility separately.
+6. Add a busy period to the test account’s primary Google Calendar and check that it appears on the CRM calendar. Disconnect Google Workspace and verify new sends, syncs and calendar requests stop. Previously imported messages remain in the CRM.
+
+Gmail sync scans the inbox from the connection time, with a five-minute overlap to catch provider indexing delays. Messages over 2 MB are represented by their Gmail preview. Attachments are excluded. Manual sync processes one page per request and says when more pages remain. A daily 07:30 UTC job checks up to eight least recently attempted workspaces, one page each. The staging pilot must validate volume and latency before broader rollout.
+
+Google classifies Gmail read-only access as a restricted scope. Review its verification, assessment and data-handling requirements before enabling external customer accounts. [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) · [Restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification)

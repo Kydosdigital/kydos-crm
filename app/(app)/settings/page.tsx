@@ -4,14 +4,15 @@ import { createWorkspace, updateSettings } from "../../actions";
 import { Building2, Mail, Palette, PhoneCall, Plug, Plus, Send } from "lucide-react";
 import { Alert, Card, CardTitle, Field, Page, PageHeader, Section } from "@/components/ui";
 import { CodeBlock } from "@/components/ui/copy-button";
+import { GoogleWorkspaceSection } from "./google-workspace-section";
 
-export default async function Settings({ searchParams }: { searchParams: Promise<{ error?: string; connected?: string }> }) {
-  const { error, connected } = await searchParams;
+export default async function Settings({ searchParams }: { searchParams: Promise<{ error?: string; connected?: string; google?: string; imported?: string; more?: string }> }) {
+  const { error, connected, google, imported, more } = await searchParams;
   const { active } = await getWorkspaces();
   if (active) { const role = await currentRole(active.id); if (role !== "owner" && role !== "admin") redirect("/contacts?error=" + encodeURIComponent("That needs an admin. Ask the account owner.")); }
   const url = process.env.NEXT_PUBLIC_APP_URL ?? "https://YOUR-APP";
 
-  const sections = [["business", "Business"], ["messaging", "Messaging"], ["calls", "Calls"], ["branding", "Branding and email"], ["preview", "Email preview"], ["outlook", "Outlook mailbox"], ["tools", "Connect your tools"], ["snippet", "Website form snippet"], ["new", "Add a business"]];
+  const sections = [["business", "Business"], ["messaging", "Messaging"], ["calls", "Calls"], ["branding", "Branding and email"], ["preview", "Email preview"], ["outlook", "Outlook mailbox"], ["google-workspace", "Google Workspace"], ["tools", "Connect your tools"], ["snippet", "Website form snippet"], ["new", "Add a business"]];
 
   return (
     <Page>
@@ -83,6 +84,8 @@ export default async function Settings({ searchParams }: { searchParams: Promise
                 {connected === "outlook" && <Alert tone="success">Outlook connected.</Alert>}
                 <a href="/api/auth/microsoft/start" className="btn btn-secondary"><Mail aria-hidden />Connect Outlook</a>
               </Section>
+
+              <GoogleWorkspaceSection workspaceId={active.id} status={google} imported={imported} more={more} />
 
               <Section id="tools" title="Connect your tools" description="Point each service at these addresses.">
                 <Card pad={false}>
