@@ -597,10 +597,10 @@ export async function importContacts(fd: FormData) {
         for(const k of ["email","whatsapp"] as const)if(p.marketing_consent[k].status==="declined"||(!consent[k]&&p.marketing_consent[k].status==="confirmed"))consent[k]=p.marketing_consent[k];
         const {error}=await db.from("contacts").update({tags:Array.from(new Set([...(current.tags??[]),...p.tags])),custom,company:current.company??p.company,marketing_consent:consent,
           ...(p.marketing_consent.email.status==="declined"?{email_opt_out:true}:{}),...(p.marketing_consent.whatsapp.status==="declined"?{whatsapp_opt_out:true}:{})}).eq("id",current.id).eq("workspace_id",ws.id);
-        if(error)throw new Error("Merge failed");merged++;
+        if (error) failed++; else merged++;
       }else{
         const {error}=await db.from("contacts").insert({...p,workspace_id:ws.id,phone});
-        if(error)throw new Error("Insert failed");created++;
+        if (error) failed++; else created++;
       }
     }catch{failed++;}
   }
