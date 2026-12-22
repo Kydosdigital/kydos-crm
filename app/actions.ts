@@ -7,6 +7,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { requireWorkspace, requireStaff, requireAdmin } from "@/lib/workspace";
 import { sendEmail, sendSms, toE164 } from "@/lib/messaging";
 import { sendFromOutlook } from "@/lib/outlook";
+import { sendFromGmail } from "@/lib/google-workspace";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { fireTrigger } from "@/lib/automation";
 import { sendMetaEvent } from "@/lib/capi";
@@ -218,12 +219,32 @@ export async function sendMessage(fd: FormData) {
   const { ws } = await requireStaff();
   const db = await supabaseServer();
   const id = String(fd.get("contact_id"));
-  const channel = String(fd.get("channel")) as "sms" | "email" | "whatsapp" | "outlook" | "messenger" | "instagram";
+  const channel = String(fd.get("channel")) as "sms" | "email" | "whatsapp" | "outlook" | "gmail" | "messenger" | "instagram";
   const body = s(fd, "body");
   if (!body) return;
   const { data: c } = await db.from("contacts").select("*").eq("id", id).eq("workspace_id", ws.id).single();
   if (!c) return;
-  if (channel === "outlook") await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
+  if (channel === "gmail") {
+    const subject = s(fd, "subject") ?? `Message from ${ws.name}`;
+    const message = subject.length > 998 || body.length > 100_000
+      ? "length"
+      : await sendFromGmail(ws.id, c, subject, body);
+    if (message !== "sent") {
+      const errors = {
+        length: "Shorten the Gmail subject or message and try again.",
+        recipient: "This contact needs a valid email address and must be eligible for email.",
+        unavailable: "Gmail is unavailable. Check the workspace mailbox connection.",
+        rejected: "Gmail declined the send. Check the connected mailbox.",
+        unknown: "Gmail delivery could not be confirmed. Check Sent mail before trying again.",
+        unlogged: "Gmail accepted the message, but the CRM could not update its inbox record.",
+      };
+      const location = fd.get("return_to_inbox") === "yes"
+        ? "/inbox?c=" + encodeURIComponent(id) + "&error="
+        : "/contacts/" + encodeURIComponent(id) + "?error=";
+      redirect(location + encodeURIComponent(errors[message]));
+    }
+  }
+  else if (channel === "outlook") await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "email") await sendEmail(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "messenger" || channel === "instagram") await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
   else await sendSms(ws, c, body, channel);

@@ -7,12 +7,13 @@ import { CornerUpLeft, ExternalLink, Inbox as InboxIcon, MessageSquare, Send } f
 import { Avatar, Badge, ChannelIcon, EmptyState, Page, PageHeader, channelLabel, dateTime, personName } from "@/components/ui";
 import { ScrollEnd } from "@/components/ui/scroll-end";
 import { RefreshOnce } from "@/components/ui/refresh-once";
+import { googleConnectionStatus } from "@/lib/google-workspace";
 
 type C = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; custom: Record<string, string> | null };
 const label = (c: C) => [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone || "Unknown";
 
-export default async function Inbox({ searchParams }: { searchParams: Promise<{ c?: string; f?: string }> }) {
-  const { c: selected, f } = await searchParams;
+export default async function Inbox({ searchParams }: { searchParams: Promise<{ c?: string; f?: string; error?: string }> }) {
+  const { c: selected, f, error } = await searchParams;
   const { ws } = await requireStaff();
   const db = await supabaseServer();
 
@@ -45,6 +46,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
     ? await db.from("messages").select("*").eq("contact_id", selected).order("created_at")
     : { data: [] as { id: string; channel: string; direction: string; subject: string | null; body: string; status: string; error: string | null; created_at: string }[] };
   const { data: conn } = await supabaseAdmin().from("mail_connections").select("account_email").eq("workspace_id", ws.id).maybeSingle();
+  const { connection: google } = await googleConnectionStatus(ws.id);
   const q = (extra: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
@@ -133,11 +135,14 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                 </ScrollEnd>
                 <form action={sendMessage} className="flex flex-col gap-2.5 border-t border-line p-4">
                   <input type="hidden" name="contact_id" value={contact.id} />
+                  <input type="hidden" name="return_to_inbox" value="yes" />
+                  {error && <p role="alert" className="alert alert-danger">{error}</p>}
                   <div className="flex gap-2">
                     <select name="channel" aria-label="Channel" defaultValue={active?.channel === "whatsapp" ? "whatsapp" : active?.channel === "email" ? "email" : "sms"} className="select !w-auto">
                       <option value="sms">SMS</option>
                       <option value="email">Email (Resend)</option>
                       {conn && <option value="outlook">Email (Outlook: {conn.account_email})</option>}
+                      {google && <option value="gmail">Email (Gmail: {google.account_email})</option>}
                       <option value="whatsapp">WhatsApp</option>
                       {contact.custom?.messenger_psid ? <option value="messenger">Facebook Messenger</option> : null}
                       {contact.custom?.instagram_id ? <option value="instagram">Instagram DM</option> : null}

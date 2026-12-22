@@ -47,7 +47,7 @@ function buildServer() {
     if (!cRes.data) return text({ contact: null, messages: [], notes: [], tasks: [], opportunities: [] });
     const [c, m, n, t, o] = await Promise.all([
       Promise.resolve(cRes),
-      db.from("messages").select("channel,direction,subject,body,status,created_at").eq("contact_id", contact_id).order("created_at", { ascending: false }).limit(15),
+      db.from("messages").select("channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).eq("contact_id", contact_id).eq("google_workspace_import", false).order("created_at", { ascending: false }).limit(15),
       db.from("notes").select("body,created_at").eq("contact_id", contact_id).order("created_at", { ascending: false }).limit(10),
       db.from("tasks").select("id,title,due_at,done").eq("contact_id", contact_id),
       db.from("opportunities").select("id,title,value,status,stage_id").eq("contact_id", contact_id),
@@ -122,7 +122,7 @@ function buildServer() {
 
   server.registerTool("recent_messages", { description: "Latest inbound and outbound messages across all contacts.", inputSchema: { limit: z.number().optional(), direction: z.enum(["in", "out"]).optional() } }, async ({ limit, direction }) => {
     const ws = await workspace();
-    let q = db.from("messages").select("contact_id,channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(limit ?? 20);
+    let q = db.from("messages").select("contact_id,channel,direction,subject,body,status,created_at").eq("workspace_id", ws.id).eq("google_workspace_import", false).order("created_at", { ascending: false }).limit(limit ?? 20);
     if (direction) q = q.eq("direction", direction);
     return text((await q).data ?? []);
   });

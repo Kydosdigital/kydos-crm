@@ -1,4 +1,4 @@
-import { requireWorkspace } from "@/lib/workspace";
+import { currentRole, requireWorkspace } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { createShare, deletePost, deleteShare, savePost, setPostStatus } from "../../actions";
 import { CalendarDays, ExternalLink, Link2, MessageSquareQuote, Plus } from "lucide-react";
@@ -6,12 +6,14 @@ import { Alert, Badge, Card, CardTitle, EmptyState, Field, Page, PageHeader, Sec
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CopyButton } from "@/components/ui/copy-button";
+import { GoogleAvailability } from "./google-availability";
 
 const STATUS: Record<string, string> = { draft: "Draft", awaiting_approval: "Awaiting client", approved: "Approved", changes_requested: "Changes requested", published: "Published" };
 
 export default async function Calendar({ searchParams }: { searchParams: Promise<{ error?: string; view?: string; m?: string }> }) {
   const { error, view, m } = await searchParams;
   const { ws } = await requireWorkspace();
+  const isStaff = await currentRole(ws.id) !== "client";
   const db = await supabaseServer();
   const [{ data: posts }, { data: shares }] = await Promise.all([
     db.from("content_posts").select("*").eq("workspace_id", ws.id).order("scheduled_at").limit(300),
@@ -100,6 +102,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
         </Section>
 
         <div className="flex flex-col gap-4">
+          {isStaff && <GoogleAvailability workspaceId={ws.id} />}
           <Card>
             <CardTitle icon={Plus}>Add post</CardTitle>
             <form action={savePost} className="flex flex-col gap-3">
