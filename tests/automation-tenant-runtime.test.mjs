@@ -20,6 +20,7 @@ function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
     }
     if(name==="mutate_workflow_tags"||name==="stop_waiting_workflows")return good(1);
     if(name==="finish_workflow_with_cleanup")return good(true);
+    if(name==="marketing_workflow_allowed")return overrides.protectionResult??good(true);
     throw Error("unknown RPC");
   }, from(table) {
     const q = { table, filters: [], op: "read" }; queries.push(q);
@@ -184,7 +185,7 @@ test("saved template is loaded in correct tenant and email has run attribution",
  await h.processDueRuns();
  assert.equal(h.sends.length,1);
  assert.equal(h.sends[0][2],"Saved subject");assert.equal(h.sends[0][3],"Saved body");
- assert.deepEqual(h.sends[0][4],{requireReceipt:true,automation:{runId:"run-a",stepPosition:0}});
+ assert.deepEqual(h.sends[0][4],{requireReceipt:true,marketingMode:"live",automation:{runId:"run-a",stepPosition:0}});
  assert.ok(has(h.queries.find(q=>q.table==="email_templates"),"workspace_id","a"));
 });
 test("missing saved template never sends",async()=>{
@@ -209,3 +210,6 @@ test("reply and booking exit waiting runs before new trigger enrolments",async()
  await h.fireTrigger("a","contact-a",{type:"booking_created"});
  assert.deepEqual(h.rpcCalls.filter(r=>r.name==="stop_waiting_workflows").map(r=>r.params),[{p_workspace:"a",p_contact:"contact-a",p_event:"reply_received"},{p_workspace:"a",p_contact:"contact-a",p_event:"booking_created"}]);
 });
+
+test("marketing suppression stops workflow before any provider or CRM action",async()=>{const h=setup({protectionResult:good(false)});await h.processDueRuns();assert.equal(h.sends.length,0);assert.equal(h.queries.find(q=>q.table==="automation_runs"&&q.op==="update").value.status,"stopped");});
+test("test-only workflow requests test mode at the database and provider",async()=>{const h=setup({automations:good({id:"auto-a",active:true,trigger_config:{test_only:true}})});await h.processDueRuns();assert.equal(h.rpcCalls.find(x=>x.name==="marketing_workflow_allowed").params.p_test_only,true);assert.equal(h.sends[0][4].marketingMode,"test");});

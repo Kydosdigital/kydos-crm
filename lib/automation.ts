@@ -218,7 +218,9 @@ async function advance(run: Run) {
       if(data!==true)throw new Error("Workflow cleanup claim lost.");
     }else await releaseClaim(run,{status});
   };
-  if (!audienceAllowed(rules,contact.tags??[]) || tagRule(rules.exit_tags).some(t=>(contact.tags??[]).includes(t))
+  const marketingMode=rules.test_only===true?"test":"live";
+  const {data:protectionAllowed}=checked(await db.rpc("marketing_workflow_allowed",{p_workspace:ws.id,p_contact:contact.id,p_test_only:marketingMode==="test"}));
+  if (protectionAllowed!==true || !audienceAllowed(rules,contact.tags??[]) || tagRule(rules.exit_tags).some(t=>(contact.tags??[]).includes(t))
       || (rules.stop_on_reply===true && await evalCond("replied",run,contact))
       || (rules.stop_on_booking===true && await evalCond("booked",run,contact))) {
     await finish("stopped");return;
@@ -268,11 +270,11 @@ async function advance(run: Run) {
         subject=template.subject;body=template.body;
       }
       await assertClaim(run);
-      requireAccepted(await sendEmail(ws,contact,render(subject,contact),render(body,contact),{requireReceipt:true,automation:{runId:run.id,stepPosition:run.step_position}}),"Email");
+      requireAccepted(await sendEmail(ws,contact,render(subject,contact),render(body,contact),{requireReceipt:true,marketingMode,automation:{runId:run.id,stepPosition:run.step_position}}),"Email");
       break;
     }
     case "send_sms":
-      requireAccepted(await sendSms(ws, contact, render(String(cfg.body ?? ""), contact)), "SMS");
+      requireAccepted(await sendSms(ws, contact, render(String(cfg.body ?? ""), contact),"sms",marketingMode), "SMS");
       break;
     case "add_tag":
       checked(await db.rpc("mutate_workflow_tags",{p_workspace:ws.id,p_contact:contact.id,p_add:[String(cfg.tag)],p_remove:[]}));
@@ -304,7 +306,7 @@ async function advance(run: Run) {
       break;
     }
     case "send_whatsapp":
-      requireAccepted(await sendWhatsAppTemplate(ws, contact, String(cfg.template), ((cfg.vars as unknown as string[]) ?? []).map((v) => render(String(v), contact)), String(cfg.lang ?? "en_GB"),{runId:run.id,stepPosition:run.step_position}), "WhatsApp");
+      requireAccepted(await sendWhatsAppTemplate(ws, contact, String(cfg.template), ((cfg.vars as unknown as string[]) ?? []).map((v) => render(String(v), contact)), String(cfg.lang ?? "en_GB"),{runId:run.id,stepPosition:run.step_position},marketingMode), "WhatsApp");
       break;
     case "notify":
       await notifyOwner(ws.id, render(String(cfg.subject ?? "Automation notification"), contact), render(String(cfg.body ?? ""), contact) + `\n\nContact: ${[contact.first_name, contact.last_name, contact.email, contact.phone].filter(Boolean).join(", ")}`);

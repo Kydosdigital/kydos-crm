@@ -86,7 +86,7 @@ export async function processEmailPilot(limit = 5) {
         // Strict message logging before touching the provider. Only a confirmed
         // provider receipt permits the recipient to be marked sent.
         providerAttempted = true;
-        const sent = await sendEmail(ws,recipient,render(batch.dispatch_subject,recipient),render(batch.dispatch_body,recipient), {requireReceipt:true});
+        const sent = await sendEmail(ws,recipient,render(batch.dispatch_subject,recipient),render(batch.dispatch_body,recipient), {requireReceipt:true,marketingMode:"live"});
         if (sent.ok && sent.providerId) { outcome="sent";providerId=sent.providerId; }
         else if (!sent.ok && sent.error === "blocked") outcome="excluded";
         else if (!sent.ok && ["no sender","message record unavailable"].includes(sent.error)) outcome="failed";

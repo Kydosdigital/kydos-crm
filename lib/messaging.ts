@@ -3,6 +3,7 @@ import { Resend } from "resend";
 import { createHmac, timingSafeEqual } from "crypto";
 import { supabaseAdmin } from "./supabase/admin";
 import { trackHtml } from "./tracking";
+import {marketingDispatchAllowed,type MarketingMode} from "./marketingProtection";
 import {actionSlugs,expandActionLinks} from "./marketingActionLinks";
 import { brandEmail, brandText } from "./emailBrand";
 
@@ -69,7 +70,7 @@ async function log(row: Record<string, unknown>) {
   await supabaseAdmin().from("messages").insert(row);
 }
 
-export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; automation?: {runId:string;stepPosition:number} }) {
+export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; marketingMode?:MarketingMode; automation?: {runId:string;stepPosition:number} }) {
   const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body,...(options?.automation?{automation_run_id:options.automation.runId,automation_step_position:options.automation.stepPosition}:{}) };
   if (!c.email || c.email_opt_out) {
     await log({ ...base, status: "failed", error: c.email ? "Contact opted out" : "No email address" });
@@ -93,6 +94,10 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
       renderedBody=expandActionLinks(body,row.id,(links??[]).filter(x=>!x.expires_at||Date.parse(x.expires_at)>Date.now()),appUrl());
     }
     const html = brandEmail(ws, renderedBody, { unsubscribeUrl: unsub, preheader: body.replace(/\s+/g, " ").slice(0, 110) });
+    if(options?.marketingMode && !await marketingDispatchAllowed(ws.id,c.id,"email",c.email,options.marketingMode)){
+      if(row)await db.from("messages").update({status:"failed",error:"Marketing protection blocked dispatch"}).eq("workspace_id",ws.id).eq("id",row.id);
+      return {ok:false as const,error:"blocked"};
+    }
     const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
       from: ws.email_from,
       to: c.email,
@@ -112,7 +117,7 @@ export async function sendEmail(ws: Workspace, c: Contact, subject: string, body
   }
 }
 
-export async function sendSms(ws: Workspace, c: Contact, body: string, channel: "sms" | "whatsapp" = "sms") {
+export async function sendSms(ws: Workspace, c: Contact, body: string, channel: "sms" | "whatsapp" = "sms", marketingMode?:MarketingMode) {
   const base = { workspace_id: ws.id, contact_id: c.id, channel, direction: "out", body };
   const from = channel === "whatsapp" ? ws.whatsapp_from : ws.sms_from;
   if (!c.phone || c.sms_opt_out) {
@@ -124,6 +129,7 @@ export async function sendSms(ws: Workspace, c: Contact, body: string, channel: 
     return { ok: false as const, error: "no sender" };
   }
   try {
+    if(marketingMode&&!await marketingDispatchAllowed(ws.id,c.id,channel,c.phone,marketingMode))return {ok:false as const,error:"blocked"};
     const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
     const isService = from.startsWith("MG");
     const to = channel === "whatsapp" ? `whatsapp:${c.phone}` : c.phone;

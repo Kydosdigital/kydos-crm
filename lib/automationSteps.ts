@@ -92,6 +92,7 @@ export function workflowSettings(fd: FormData): Record<string, unknown> {
     if(channel)out.reply_channel=channel;if(reply)out.reply_text=reply;
   }
   if(type==="email_clicked"&&str("click_url")){const u=new URL(str("click_url"));if(!["http:","https:"].includes(u.protocol))throw new Error("Use an HTTP(S) click URL.");out.click_url=u.href;}
+  if(fd.get("test_only")==="on")out.test_only=true;
   if(fd.get("stop_on_reply")==="on")out.stop_on_reply=true;
   if(fd.get("stop_on_booking")==="on")out.stop_on_booking=true;
   if(str("cleanup_tag")){if(str("cleanup_tag").length>100)throw new Error("Cleanup tag is too long.");out.cleanup_tag=str("cleanup_tag");}

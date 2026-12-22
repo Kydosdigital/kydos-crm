@@ -464,6 +464,8 @@ export async function mergeContact(fd: FormData) {
   const { data: keep } = await db.from("contacts").select("*").eq("id", keepId).eq("workspace_id", ws.id).single();
   if (!other || !keep || other.id === keep.id) redirect(`/contacts/${keepId}?error=Duplicate not found`);
   const admin = supabaseAdmin();
+  // Preserve the most restrictive policy before reparenting or deleting a duplicate.
+  if(other.marketing_suppressed||other.marketing_test_contact)must(await admin.from("contacts").update({...(other.marketing_suppressed?{marketing_suppressed:true}:{}),...(other.marketing_test_contact?{marketing_test_contact:true}:{})}).eq("id",keep.id).eq("workspace_id",ws.id));
   for (const t of ["messages", "notes", "tasks", "opportunities", "automation_runs"]) {
     must(await admin.from(t).update({ contact_id: keep.id }).eq("contact_id", other.id).eq("workspace_id", ws.id));
   }
@@ -1161,4 +1163,15 @@ export async function reviewWorkspaceNotification(fd:FormData){
  const {error}=await supabaseAdmin().from("workspace_notifications").update({reviewed_at:new Date().toISOString()}).eq("workspace_id",ws.id).eq("id",String(fd.get("id")??"")).is("reviewed_at",null);
  if(error)redirect("/notifications?error=Unable%20to%20review%20notification");
  revalidatePath("/notifications");
+}
+
+
+export async function updateMarketingContactProtection(fd:FormData){
+ const {ws}=await requireAdmin();
+ const id=String(fd.get("contact_id")??""),reason=String(fd.get("reason")??"").trim();
+ const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ if(userError||!user.user||!reason||reason.length>250)redirect(`/contacts/${id}?error=Supply%20a%20reason%20for%20marketing%20protection`);
+ const {data,error}=await supabaseAdmin().rpc("set_marketing_contact_protection",{p_workspace:ws.id,p_contact:id,p_actor:user.user.id,p_suppress:fd.get("marketing_suppressed")==="on",p_test:fd.get("marketing_test_contact")==="on",p_reason:reason});
+ if(error||data!==true)redirect(`/contacts/${id}?error=Marketing%20protection%20could%20not%20be%20saved`);
+ revalidatePath(`/contacts/${id}`);redirect(`/contacts/${id}?msg=Marketing%20protection%20saved`);
 }

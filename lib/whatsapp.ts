@@ -1,3 +1,4 @@
+import {marketingDispatchAllowed,type MarketingMode} from "./marketingProtection";
 import { supabaseAdmin } from "./supabase/admin";
 import { templateComponents, validTemplateIdentity, withinWhatsAppWindow } from "./whatsappPolicy";
 
@@ -8,7 +9,7 @@ type Ws = { id: string };
 type Attribution = {runId:string;stepPosition:number};
 const GRAPH = "https://graph.facebook.com/v23.0";
 
-async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<string,unknown> | (()=>Promise<Record<string,unknown>>), freeText: boolean, attribution?: Attribution) {
+async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<string,unknown> | (()=>Promise<Record<string,unknown>>), freeText: boolean, attribution?: Attribution, marketingMode?:MarketingMode) {
   const db = supabaseAdmin();
   let record: string | undefined;
   try {
@@ -26,6 +27,10 @@ async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<
     const {data:row,error:recordError}=await db.from("messages").insert({workspace_id:ws.id,contact_id:c.id,channel:"whatsapp",direction:"out",...base,status:"queued",...(attribution?{automation_run_id:attribution.runId,automation_step_position:attribution.stepPosition}:{})}).select("id").single();
     if(recordError||!row) throw new Error("Message audit record unavailable");
     record=row.id;
+    if(marketingMode&&!await marketingDispatchAllowed(ws.id,c.id,"whatsapp",current.phone,marketingMode)){
+      await db.from("messages").update({status:"failed",error:"Marketing protection blocked dispatch"}).eq("workspace_id",ws.id).eq("id",record);
+      return {ok:false as const,error:"blocked"};
+    }
     const r = await fetch(`${GRAPH}/${phoneId}/messages`, {
       method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
       body:JSON.stringify({messaging_product:"whatsapp",to:current.phone.replace(/^\+/,""),...requestPayload}),
@@ -43,10 +48,10 @@ async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<
   }
 }
 
-export async function sendWhatsAppTemplate(ws: Ws,c: C,template:string,vars:string[],lang="en_GB",attribution?:Attribution){
+export async function sendWhatsAppTemplate(ws: Ws,c: C,template:string,vars:string[],lang="en_GB",attribution?:Attribution,marketingMode?:MarketingMode){
   if(!validTemplateIdentity(template,lang)) return {ok:false as const,error:"Invalid WhatsApp template name or language"};
-  return send(ws,c,{subject:template,body:`[template ${template}] ${vars.join(" | ")}`},async()=>({type:"template",template:{name:template,language:{code:lang},components:templateComponents(await approvedWaTemplate(template,lang),vars)}}),false,attribution);
+  return send(ws,c,{subject:template,body:`[template ${template}] ${vars.join(" | ")}`},async()=>({type:"template",template:{name:template,language:{code:lang},components:templateComponents(await approvedWaTemplate(template,lang),vars)}}),false,attribution,marketingMode);
 }
-export async function sendWhatsAppText(ws:Ws,c:C,text:string){
-  return send(ws,c,{body:text},{type:"text",text:{body:text}},true);
+export async function sendWhatsAppText(ws:Ws,c:C,text:string,marketingMode?:MarketingMode){
+  return send(ws,c,{body:text},{type:"text",text:{body:text}},true,undefined,marketingMode);
 }

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireWorkspace, currentRole } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
-import { callContact, addNote, addTag, addTask, createOpportunity, deleteContact, mergeContact, saveCustomValues, sendMessage, setBookingOutcome, toggleTask, updateContact } from "../../../actions";
+import { callContact, addNote, addTag, addTask, createOpportunity, deleteContact, mergeContact, saveCustomValues, sendMessage, setBookingOutcome, toggleTask, updateContact,updateMarketingContactProtection } from "../../../actions";
 import { Building2, CalendarCheck, CheckCircle2, Circle, History, KanbanSquare, ListChecks, Mail, MessageSquare, Pencil, Phone, PhoneCall, Send, ShieldCheck, SlidersHorizontal, StickyNote, Tag } from "lucide-react";
 import { Alert, Avatar, Badge, CardTitle, ChannelIcon, EmptyState, Field, Page, StatusBadge, channelLabel, dateTime, humanise, personName } from "@/components/ui";
 import { Modal } from "@/components/ui/modal";
@@ -37,7 +37,8 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
   const tpl = (templates ?? []).find((x) => x.id === tplId);
   const { data: conn } = await (await import("@/lib/supabase/admin")).supabaseAdmin().from("mail_connections").select("account_email").eq("workspace_id", ws.id).maybeSingle();
   if (!c) notFound();
-  if ((await currentRole(ws.id)) !== "client") await (await import("@/lib/supabase/admin")).supabaseAdmin().from("messages").update({ read_at: new Date().toISOString() }).eq("workspace_id", ws.id).eq("contact_id", id).eq("direction", "in").is("read_at", null);
+  const role=await currentRole(ws.id);
+  if (role !== "client") await (await import("@/lib/supabase/admin")).supabaseAdmin().from("messages").update({ read_at: new Date().toISOString() }).eq("workspace_id", ws.id).eq("contact_id", id).eq("direction", "in").is("read_at", null);
 
   const name = [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone;
   const openTasks = (tasks ?? []).filter((t) => !t.done).length;
@@ -55,6 +56,8 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               {c.company && <span className="inline-flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5 text-faint" aria-hidden />{c.company}</span>}
             </div>
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {c.marketing_suppressed && <Badge tone="danger">Marketing suppressed</Badge>}
+              {c.marketing_test_contact && <Badge tone="warning">Test contact</Badge>}
               {c.email_opt_out && <Badge tone="danger">Email opted out</Badge>}
               {c.sms_opt_out && <Badge tone="danger">SMS opted out</Badge>}
               {(c.whatsapp_opt_out??c.sms_opt_out) && <Badge tone="danger">WhatsApp opted out</Badge>}
@@ -80,6 +83,15 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               <button className="btn btn-primary col-span-2 mt-1">Save changes</button>
             </form>
             <div className="mt-6 border-t border-line pt-5">
+              {(role==="owner"||role==="admin")&&<form action={updateMarketingContactProtection} className="flex flex-col gap-3 mb-5">
+                <p className="label">Marketing protection</p>
+                <input type="hidden" name="contact_id" value={c.id}/>
+                <label className="check-row"><input type="checkbox" name="marketing_suppressed" defaultChecked={c.marketing_suppressed} disabled={c.marketing_suppressed} className="checkbox"/>Never market to this contact (retained even after deletion)</label>
+                <label className="check-row"><input type="checkbox" name="marketing_test_contact" defaultChecked={c.marketing_test_contact} className="checkbox"/>Test contact, excluded from live automation and campaigns</label>
+                <Field label="Reason (required)"><input name="reason" required maxLength={250} className="input"/></Field>
+                <p className="text-xs text-muted">Suppression cannot be undone here. Do not mark a real customer's address as a test contact.</p>
+                <button className="btn btn-secondary">Save marketing protection</button>
+              </form>}
               <p className="label">Merge a duplicate</p>
               <form action={mergeContact} className="flex gap-2">
                 <input type="hidden" name="contact_id" value={c.id} />

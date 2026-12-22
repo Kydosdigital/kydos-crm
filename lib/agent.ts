@@ -68,15 +68,17 @@ export async function sendDraft(wsRow: Ws, draftId: string, options?: {auto?: bo
     const {data:c,error:contactError}=await db.from("contacts").select("*").eq("id",d.contact_id).eq("workspace_id",wsRow.id).single();
     if (contactError || !c) throw new Error("Contact unavailable");
     if (d.channel==="email" ? !c.email || c.email_opt_out!==false : !c.phone || (d.channel==="whatsapp"?(c.whatsapp_opt_out??c.sms_opt_out):c.sms_opt_out)!==false) throw new Error("Recipient blocked");
+    const {data:policy,error:policyError}=await db.rpc("marketing_dispatch_allowed",{p_workspace:wsRow.id,p_contact:c.id,p_channel:d.channel,p_destination:d.channel==="email"?c.email:c.phone,p_test_only:false});
+    if(policyError||policy!==true)throw new Error("Marketing protection blocked the draft");
     let res:{ok:boolean;error?:string};
     if (d.channel==="email") {
       const {data:conn,error:connectionError}=await db.from("mail_connections").select("workspace_id").eq("workspace_id",wsRow.id).maybeSingle();
       if (connectionError) throw new Error("Mailbox lookup failed");
       attempted=true;
       const subject=d.subject??`A note from ${wsRow.name}`;
-      res=conn?await sendFromOutlook(wsRow,c,subject,d.body):await sendEmail(wsRow,c,subject,d.body,{requireReceipt:true});
-    } else if (d.channel==="whatsapp") {attempted=true;res=await sendWhatsAppText(wsRow,c,d.body);}
-    else if (d.channel==="sms") {attempted=true;res=await sendSms(wsRow,c,d.body);}
+      res=conn?await sendFromOutlook(wsRow,c,subject,d.body,"live"):await sendEmail(wsRow,c,subject,d.body,{requireReceipt:true,marketingMode:"live"});
+    } else if (d.channel==="whatsapp") {attempted=true;res=await sendWhatsAppText(wsRow,c,d.body,"live");}
+    else if (d.channel==="sms") {attempted=true;res=await sendSms(wsRow,c,d.body,"sms","live");}
     else throw new Error("Unsupported channel");
     outcome=res.ok?"sent":"unknown";
   } catch { outcome=attempted?"unknown":"failed"; }
