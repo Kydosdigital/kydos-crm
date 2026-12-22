@@ -47,5 +47,6 @@ create table public.message_events(id uuid primary key default gen_random_uuid()
 alter table public.automations add column name text not null default 'Synthetic workflow';
 
 -- Booking lifecycle columns from 0008.
+alter table public.workspaces add column notify_email text;
 alter table public.bookings alter column id set default gen_random_uuid(),add column uid text,add column title text,add column start_time timestamptz not null default now(),add column end_time timestamptz,add column status text not null default 'booked',add constraint bookings_workspace_uid unique(workspace_id,uid);
 alter table public.contacts add column consent_note text;

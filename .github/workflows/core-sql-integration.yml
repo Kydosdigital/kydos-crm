@@ -212,3 +212,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0064_reviewed_contact_import.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/reviewed_contact_import_assert.sql
+      - name: Transactional booking emails, default-off and lifecycle fences
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0065_transactional_booking_emails.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/booking_email_assert.sql

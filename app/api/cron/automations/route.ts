@@ -1,3 +1,4 @@
+import {processBookingEmails} from "@/lib/bookingEmails";
 import {recordMarketingWorkerResult} from "@/lib/marketingWorkerHealth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { processDueRuns } from "@/lib/automation";
@@ -21,12 +22,13 @@ export async function GET(req: Request) {
       const {data:replyEvents,error:replyError}=await supabaseAdmin().rpc("process_marketing_reply_events",{p_limit:50});
       const {data:engagementEvents,error:engagementError}=await supabaseAdmin().rpc("process_marketing_email_engagement",{p_limit:50});
       if(replyError||engagementError)console.error("Pending marketing event processing unavailable");
+      const bookingEmails=await processBookingEmails().catch(()=>{console.error("Booking email queue unavailable");return {accepted:0,unknown:1,blocked:0,paused:false};});
       const processed=await processDueRuns();
       const scheduled=await processScheduledSends();
       const dates=await processDateTriggers();
-      const degraded=replyError||engagementError||Number(replyEvents?.failed??0)>0||Number(engagementEvents?.failed??0)>0;
+      const degraded=replyError||engagementError||Number(replyEvents?.failed??0)>0||Number(engagementEvents?.failed??0)>0||bookingEmails.unknown>0;
       await recordMarketingWorkerResult("automations",startedAt,degraded?"degraded":"ok");
-      return {engagementEvents:engagementError?null:engagementEvents,replyEvents:replyError?null:replyEvents,processed,scheduled,dates};
+      return {engagementEvents:engagementError?null:engagementEvents,replyEvents:replyError?null:replyEvents,processed,scheduled,dates,bookingEmails};
     }catch(error){await recordMarketingWorkerResult("automations",startedAt,"failed");throw error;}
   })();
   const backup = await nightlyBackupIfDue();

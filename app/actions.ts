@@ -1182,3 +1182,16 @@ export async function saveMarketingRateLimit(fd:FormData){
  if(error||data!==true)redirect("/marketing-protection?error=Limits%20could%20not%20be%20saved");
  redirect("/marketing-protection");
 }
+
+export async function saveBookingEmailMode(fd:FormData){
+ const {ws}=await requireAdmin();
+ const mode=String(fd.get("mode")??"");
+ const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ if(userError||!user.user||!["off","test","live"].includes(mode))redirect("/marketing-protection?error=Invalid%20booking%20email%20settings");
+ const {bookingEmailConfig}=await import("@/lib/bookingEmails");
+ const gate=bookingEmailConfig();
+ if(mode!=="off"&&(!gate||gate.slug!==ws.slug||gate.mode!==mode))redirect("/marketing-protection?error=Booking%20email%20mode%20is%20not%20enabled%20in%20deployment");
+ const {data,error}=await supabaseAdmin().rpc("set_booking_email_mode",{p_workspace:ws.id,p_mode:mode,p_actor:user.user.id});
+ if(error||data!==true)redirect("/marketing-protection?error=Booking%20email%20settings%20could%20not%20be%20saved");
+ redirect("/marketing-protection");
+}
