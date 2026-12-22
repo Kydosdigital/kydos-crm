@@ -188,3 +188,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0058_durable_whatsapp_campaigns.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_whatsapp_campaign_assert.sql
+      - name: Durable signed email engagement receipt, dedupe and retry
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0059_durable_email_engagement.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_email_engagement_assert.sql

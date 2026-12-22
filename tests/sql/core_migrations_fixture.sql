@@ -39,3 +39,7 @@ create table public.agent_drafts(id uuid primary key default gen_random_uuid(),w
 
 create table public.automation_steps(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),automation_id uuid not null references automations(id),position int not null,type text not null,config jsonb not null default '{}');
 create table public.messages(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id),channel text,direction text,body text,status text,provider_id text);
+
+-- Engagement columns from 0001 and the table from 0007, used by the durable receipt regression.
+alter table public.messages add column created_at timestamptz not null default now();
+create table public.message_events(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),message_id uuid references messages(id) on delete cascade,contact_id uuid not null references contacts(id),type text not null check(type in ('delivered','opened','clicked','read','bounced','complained')),url text,machine boolean not null default false,created_at timestamptz not null default now());
