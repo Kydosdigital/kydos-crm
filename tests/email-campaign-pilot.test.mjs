@@ -21,6 +21,7 @@ function setup(options={}) {
       if (name==="prepare_due_pilot_email_campaign") return good("batch");
       if (name==="claim_pilot_email_recipient") { if(claimed)return good([]);claimed=true;return good([claim]); }
       if (name==="preflight_pilot_email_recipient") return good(options.preflight??"ready");
+      if(name==="release_paused_campaign_claim")return good(true);
       if(name==="defer_pilot_email_recipient")return good(true);
       if (name==="finish_pilot_email_recipient") return options.finishError?{data:null,error:{message:"unavailable"}}:good(true);
       throw Error("unexpected RPC");
@@ -54,3 +55,5 @@ test("ambiguous audience or invalid list key cannot submit",async()=>{const h=se
 test("list preview cannot run in another or paused workspace",async()=>{const h=setup();assert.equal(await h.previewEmailPilotList(ws,other),3);await assert.rejects(h.previewEmailPilotList(other,other));const paused=setup({disabled:true});await assert.rejects(paused.previewEmailPilotList(ws,other));assert.equal(paused.calls.length,0);});
 
 test("quota rejection defers known unsent claim instead of finalising or replaying",async()=>{const h=setup({result:{ok:false,error:"rate_limited_daily"}});await h.processEmailPilot();assert.equal(h.sends.length,1);assert.equal(finish(h),undefined);assert.equal(h.calls.find(x=>x.name==="defer_pilot_email_recipient").args.p_daily,true);});
+
+test("paused preflight and final reservation requeue without marking a recipient sent or failed",async()=>{for(const options of [{preflight:"paused"},{result:{ok:false,error:"campaign_paused"}}]){const h=setup(options);await h.processEmailPilot();assert.equal(h.sends.length,options.preflight?0:1);assert.equal(finish(h),undefined);assert.equal(h.calls.find(x=>x.name==="release_paused_campaign_claim").args.p_channel,"email");}});

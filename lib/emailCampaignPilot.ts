@@ -66,6 +66,7 @@ export async function processEmailPilot(limit = 5) {
     const claim = (data ?? [])[0] as Claim | undefined;
     if (!claim) break;
     if (claim.workspace_id !== workspace || !claim.claim_token) throw new Error("Invalid pilot claim.");
+    const releasePaused=async()=>{const {data}=checked(await db.rpc("release_paused_campaign_claim",{p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token,p_channel:"email"}));if(data!==true)throw Error("Paused campaign claim lost");};
     let outcome: Outcome = "failed";
     let providerId: string | null = null;
     let providerAttempted = false;
@@ -77,6 +78,7 @@ export async function processEmailPilot(limit = 5) {
       const {data:batch}=checked(batchResult);
       const {data:contact}=checked(contactResult);
       const {data:preflight}=checked(await db.rpc("preflight_pilot_email_recipient", {p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token}));
+      if(preflight==="paused"){await releasePaused();break;}
       if (preflight === "lost") continue; // cancelled, expired or ownership lost
       if (preflight !== "ready" && preflight !== "excluded") throw new Error("Invalid campaign preflight result.");
       if (preflight === "excluded" || !contact || !claim.destination_key || contact.email_opt_out || String(contact.email ?? "").trim().toLowerCase() !== claim.destination_key) outcome="excluded";
@@ -87,6 +89,7 @@ export async function processEmailPilot(limit = 5) {
         // provider receipt permits the recipient to be marked sent.
         providerAttempted = true;
         const sent = await sendEmail(ws,recipient,render(batch.dispatch_subject,recipient),render(batch.dispatch_body,recipient), {requireReceipt:true,marketingMode:"live",campaign:{draftId:batch.dispatch_key}});
+        if(!sent.ok&&sent.error==="campaign_paused"){await releasePaused();break;}
         if(!sent.ok&&["rate_limited","rate_limited_daily"].includes(sent.error)){
           const {data:deferred}=checked(await db.rpc("defer_pilot_email_recipient",{p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token,p_daily:sent.error==="rate_limited_daily"}));
           if(deferred!==true)throw new Error("Quota deferral claim lost");

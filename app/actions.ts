@@ -1195,3 +1195,13 @@ export async function saveBookingEmailMode(fd:FormData){
  if(error||data!==true)redirect("/marketing-protection?error=Booking%20email%20settings%20could%20not%20be%20saved");
  redirect("/marketing-protection");
 }
+
+export async function setCampaignPaused(fd:FormData){
+ const {ws}=await requireAdmin();
+ const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ const channel=String(fd.get("channel")??""),id=String(fd.get("id")??""),action=String(fd.get("action")??"");
+ if(userError||!user.user||!["email","whatsapp"].includes(channel)||!["pause","resume"].includes(action)||!/^([a-f0-9]{8}-){1}[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))redirect("/broadcast?error=Invalid%20campaign%20control");
+ const {data,error}=await supabaseAdmin().rpc("set_durable_campaign_pause",{p_workspace:ws.id,p_batch:id,p_channel:channel,p_paused:action==="pause",p_actor:user.user.id});
+ if(error||data!==true)redirect("/broadcast?error=Campaign%20is%20not%20available%20for%20this%20action");
+ redirect("/broadcast");
+}

@@ -32,11 +32,13 @@ export async function processWhatsAppQueue(limit=5){
   const claim=(data??[])[0] as Claim|undefined;
   if(!claim)break;
   if(!claim.claim_token||claim.workspace_id!==workspace)throw Error("Invalid WhatsApp campaign claim");
+  const releasePaused=async()=>{const {data}=checked(await db.rpc("release_paused_campaign_claim",{p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token,p_channel:"whatsapp"}));if(data!==true)throw Error("Paused campaign claim lost");};
   let outcome="failed",providerId:string|null=null,attempted=false,daily=false;
   try{
    const [draftResult,contactResult]=await Promise.all([db.from("marketing_campaign_drafts").select("wa_template,wa_lang,body,channel,status,delivery_kind").eq("workspace_id",workspace).eq("id",claim.batch_id).maybeSingle(),db.from("contacts").select("*").eq("workspace_id",workspace).eq("id",claim.contact_id).maybeSingle()]);
    const {data:d}=checked(draftResult),{data:c}=checked(contactResult);
    const {data:preflight}=checked(await db.rpc("preflight_whatsapp_campaign_recipient",{p_workspace:workspace,p_recipient:claim.id,p_token:claim.claim_token}));
+   if(preflight==="paused"){await releasePaused();break;}
    if(preflight==="lost")continue;
    if(preflight!=="ready"&&preflight!=="excluded")throw Error("Invalid WhatsApp preflight");
    if(preflight==="excluded"||!c||c.phone!==claim.destination||(c.whatsapp_opt_out??c.sms_opt_out))outcome="excluded";
@@ -44,6 +46,7 @@ export async function processWhatsAppQueue(limit=5){
     const vars=String(d.body??"").split("\n").map(v=>render(v.trim(),c)).filter(Boolean);
     attempted=true;
     const result=await sendWhatsAppTemplate(ws,c,d.wa_template,vars,d.wa_lang,undefined,"live",{draftId:claim.batch_id});
+    if(!result.ok&&result.error==="campaign_paused"){await releasePaused();break;}
     if(result.ok&&result.providerId){outcome="sent";providerId=result.providerId;}
     else if(!result.ok&&["rate_limited","rate_limited_daily"].includes(result.error)){outcome="deferred";daily=result.error==="rate_limited_daily";}
     else if(!result.ok&&result.error==="blocked")outcome="excluded";

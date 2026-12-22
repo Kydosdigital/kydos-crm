@@ -1,7 +1,7 @@
 import { currentRole, requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign,testMarketingCampaign,cancelQueuedWhatsAppCampaign } from "../../actions";
+import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign,testMarketingCampaign,cancelQueuedWhatsAppCampaign,setCampaignPaused } from "../../actions";
 import {whatsappQueueConfigured,whatsappQueueEnabled,listWhatsAppQueue,previewWhatsAppQueueList,type WhatsAppQueueSummary} from "@/lib/whatsappCampaignQueue";
 import { randomUUID } from "crypto";
 import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, previewEmailPilotList, type PilotSummary } from "@/lib/emailCampaignPilot";
@@ -37,7 +37,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
   const { data: queue } = await db.from("scheduled_sends").select("*").eq("workspace_id", ws.id).order("send_at", { ascending: false }).limit(10);
   return (
     <Page>
-      <PageHeader title="Bulk campaigns" description="Create an email, SMS or WhatsApp campaign draft, approve its content, then explicitly release it. Protected contacts are excluded." />
+      <PageHeader title="Bulk campaigns" description="Create an email, SMS or WhatsApp campaign draft, approve its content, then explicitly release it. Protected contacts are excluded. Pause stops new claims; provider requests already in progress cannot be recalled." />
       {test_accepted&&<Alert tone="success">Provider accepted the single test message. No campaign was released.</Alert>}
       {(testContacts?.error||testHistory?.error)&&<Alert tone="warning">Test sending or history unavailable.</Alert>}
       {draft_saved&&<Alert tone="success">Draft saved. Nothing has been queued or sent.</Alert>}
@@ -99,17 +99,18 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
         </Section>
         {pilotConfigured && <Section title="Queued email campaigns">
           {pilotRows.length===0 && <div className="well px-4 py-5 text-sm text-muted">No queued email campaigns.</div>}
-          {pilotRows.map(q=>{ const status=q.batch_status==="cancelled"?"cancelled":q.batch_status==="draft"?"scheduled":q.queued||q.sending?"sending":q.unknown||q.failed?"failed":"complete"; return <div key={q.id} className="card p-3.5 text-[13px]">
+          {pilotRows.map(q=>{ const status=q.batch_status==="paused"?"paused":q.batch_status==="cancelled"?"cancelled":q.batch_status==="draft"?"scheduled":q.queued||q.sending?"sending":q.unknown||q.failed?"failed":"complete"; return <div key={q.id} className="card p-3.5 text-[13px]">
             <div className="flex justify-between gap-2"><b className="break-words">{q.subject}</b><StatusBadge status={status} /></div>
             <p className="text-xs text-muted">{q.source_tag} · {q.due_at ? new Date(q.due_at).toLocaleString("en-GB",{timeZone:"Europe/London"}) : "Immediate"}</p>
             <p className="mt-2 text-xs">Queued {q.queued} · In progress {q.sending} · Accepted {q.sent} · Failed {q.failed} · Unknown {q.unknown} · Excluded {q.excluded}</p>
             {q.dispatch_error && <p className="mt-2 text-xs text-danger">{q.dispatch_error}</p>}
-            {(q.batch_status==="draft" || (q.batch_status==="prepared" && (q.queued>0 || q.sending>0))) && <form action={cancelQueuedEmailCampaign} className="mt-2"><input type="hidden" name="id" value={q.id}/><button className="btn btn-danger btn-sm">Cancel remaining recipients</button></form>}
+            {admin&&(q.batch_status==="paused"||q.batch_status==="draft"||(q.batch_status==="prepared"&&(q.queued>0||q.sending>0)))&&<form action={setCampaignPaused} className="mt-2"><input type="hidden" name="id" value={q.id}/><input type="hidden" name="channel" value="email"/><button name="action" value={q.batch_status==="paused"?"resume":"pause"} className="btn btn-secondary btn-sm">{q.batch_status==="paused"?"Resume remaining recipients":"Pause campaign"}</button></form>}
+            {(q.batch_status==="paused"||q.batch_status==="draft" || (q.batch_status==="prepared" && (q.queued>0 || q.sending>0))) && <form action={cancelQueuedEmailCampaign} className="mt-2"><input type="hidden" name="id" value={q.id}/><button className="btn btn-danger btn-sm">Cancel remaining recipients</button></form>}
           </div>; })}
         </Section>}
         {waConfigured&&<Section title="Queued WhatsApp campaigns">
           {waRows.length===0&&<div className="well px-4 py-5 text-sm text-muted">No queued WhatsApp campaigns.</div>}
-          {waRows.map(q=><div key={q.id} className="card p-4 text-sm"><div className="flex justify-between gap-2"><b>{q.subject}</b><StatusBadge status={q.batch_status==="prepared"?(q.queued||q.sending?"sending":q.failed||q.unknown?"failed":"complete"):q.batch_status}/></div><p className="text-xs text-muted">{new Date(q.due_at).toLocaleString("en-GB",{timeZone:"Europe/London"})}</p><p className="text-xs mt-2">Queued {q.queued} · In progress {q.sending} · Accepted {q.sent} · Excluded {q.excluded} · Failed {q.failed} · Unknown {q.unknown}</p>{q.last_error&&<p className="text-xs text-danger">{q.last_error}</p>}{admin&&(q.batch_status==="pending"||(q.batch_status==="prepared"&&(q.queued>0||q.sending>0)))&&<form action={cancelQueuedWhatsAppCampaign} className="mt-2"><input type="hidden" name="id" value={q.id}/><button className="btn btn-danger btn-sm">Cancel remaining recipients</button></form>}</div>)}
+          {waRows.map(q=><div key={q.id} className="card p-4 text-sm"><div className="flex justify-between gap-2"><b>{q.subject}</b><StatusBadge status={q.batch_status==="prepared"?(q.queued||q.sending?"sending":q.failed||q.unknown?"failed":"complete"):q.batch_status}/></div><p className="text-xs text-muted">{new Date(q.due_at).toLocaleString("en-GB",{timeZone:"Europe/London"})}</p><p className="text-xs mt-2">Queued {q.queued} · In progress {q.sending} · Accepted {q.sent} · Excluded {q.excluded} · Failed {q.failed} · Unknown {q.unknown}</p>{q.last_error&&<p className="text-xs text-danger">{q.last_error}</p>}{admin&&(q.batch_status==="paused"||q.batch_status==="pending"||(q.batch_status==="prepared"&&(q.queued>0||q.sending>0)))&&<form action={setCampaignPaused} className="mt-2"><input type="hidden" name="id" value={q.id}/><input type="hidden" name="channel" value="whatsapp"/><button name="action" value={q.batch_status==="paused"?"resume":"pause"} className="btn btn-secondary btn-sm">{q.batch_status==="paused"?"Resume remaining recipients":"Pause campaign"}</button></form>}{admin&&(q.batch_status==="paused"||q.batch_status==="pending"||(q.batch_status==="prepared"&&(q.queued>0||q.sending>0)))&&<form action={cancelQueuedWhatsAppCampaign} className="mt-2"><input type="hidden" name="id" value={q.id}/><button className="btn btn-danger btn-sm">Cancel remaining recipients</button></form>}</div>)}
         </Section>}
         <Section title="Scheduled and recent sends">
           {(queue ?? []).length === 0 && <div className="well px-4 py-8 text-center text-[13px] text-muted">Nothing sent or scheduled yet.</div>}

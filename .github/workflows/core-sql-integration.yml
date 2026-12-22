@@ -220,3 +220,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0066_durable_email_replies.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_email_reply_assert.sql
+      - name: Pause and resume durable email and WhatsApp campaigns
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0067_pause_durable_campaigns.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_pause_assert.sql
