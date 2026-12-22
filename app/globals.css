@@ -55,7 +55,9 @@
   --side-muted: #aaa398;
   --side-line: rgba(255, 255, 255, 0.08);
   --side-hover: rgba(255, 255, 255, 0.06);
-  --side-active: rgba(255, 255, 255, 0.11);
+  --side-active: #8f0000;
+  --side-card: #222120;
+  --side-label: #e5bd62;
 
   /* Elevation */
   --shadow-xs: 0 1px 2px rgba(30, 20, 15, 0.05);
@@ -115,6 +117,17 @@
   --scrim: rgba(0, 0, 0, 0.6);
 }
 
+/* The user's sidebar choice (components/shell/side-switch.tsx). Scoped to the app sidebar only. */
+[data-side="light"] .app-side {
+  --side-bg: #f3eee6;
+  --side-ink: #2b2724;
+  --side-muted: #635c52;
+  --side-line: #e2dace;
+  --side-hover: rgba(30, 20, 15, 0.06);
+  --side-card: #ffffff;
+  --side-label: #75560a;
+}
+
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
@@ -153,6 +166,8 @@
   --color-side-line: var(--side-line);
   --color-side-hover: var(--side-hover);
   --color-side-active: var(--side-active);
+  --color-side-card: var(--side-card);
+  --color-side-label: var(--side-label);
 
   --font-sans: var(--font-outfit), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;

@@ -17,8 +17,8 @@ export const metadata: Metadata = {
   description: "Customer relationships, messaging and automation for Kydos Digital",
 };
 
-// Applies the saved theme before first paint so there is no flash. Light is the default.
-const themeScript = `try{if(localStorage.getItem("kydos-theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`;
+// Applies the saved theme and sidebar colour before first paint so there is no flash. Light is the default.
+const themeScript = `try{if(localStorage.getItem("kydos-theme")==="dark")document.documentElement.dataset.theme="dark";if(localStorage.getItem("kydos-side")==="light")document.documentElement.dataset.side="light"}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

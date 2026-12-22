@@ -6,6 +6,7 @@ How the interface is put together, so new pages stay consistent. This was a pres
 
 - **Feel:** Kydos Digital. A paper-coloured ground, near-black ink, deep red (`#8f0000`) for actions and a gold (`#c99a2e`) "spark" used sparingly.
 - **Type:** Outfit for the interface and client-facing headings, Geist Mono for code and step syntax. Table headings and small labels use sentence case.
+- **Sidebar:** each section is a panel that folds; the current section starts open. Charcoal by default, with a light option stored as `kydos-side` in `localStorage`.
 - **Icons:** `lucide-react`, 16px in controls and navigation, always `aria-hidden` next to a text label.
 - **Tone of voice:** plain UK English, short sentences, no em dashes. Buttons say what they do ("Add contact", "Approve and send").
 - **Density:** 14px base, 13px in tables and controls, 36px controls (30px for `-sm`), 10px card radius, 7px control radius.
