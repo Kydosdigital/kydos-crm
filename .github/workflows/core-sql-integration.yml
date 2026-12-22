@@ -137,3 +137,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0050_workspace_notifications.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/notification_assert.sql
+      - name: Immediate waiting workflow exit and claim preservation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0051_immediate_workflow_exits.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/immediate_workflow_exit_assert.sql

@@ -18,7 +18,7 @@ function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
       if (overrides.claimError) return {data:null,error:{message:"RPC unavailable"}};
       return good(claimedRuns.filter(r => !params.p_exclude_ids.includes(r.id)).slice(0,1));
     }
-    if(name==="mutate_workflow_tags")return good(1);
+    if(name==="mutate_workflow_tags"||name==="stop_waiting_workflows")return good(1);
     if(name==="finish_workflow_with_cleanup")return good(true);
     throw Error("unknown RPC");
   }, from(table) {
@@ -201,4 +201,11 @@ test("pipeline-specific opportunity creation scopes both lookup and duplicate ch
 });
 test("unknown explicit pipeline fails instead of moving another pipeline",async()=>{
  const h=setup({automation_steps:good({type:"move_stage",config:{stage:"Contacted",pipeline:"Not found"}}),pipelines:good(null)});await h.processDueRuns();assert.equal(h.queries.some(q=>q.table==="opportunities"),false);assert.equal(h.queries.find(q=>q.table==="automation_runs"&&q.op==="update").value.status,"failed");
+});
+
+test("reply and booking exit waiting runs before new trigger enrolments",async()=>{
+ const h=setup({automations:good([])});
+ await h.fireTrigger("a","contact-a",{type:"reply_received"},{channel:"email"});
+ await h.fireTrigger("a","contact-a",{type:"booking_created"});
+ assert.deepEqual(h.rpcCalls.filter(r=>r.name==="stop_waiting_workflows").map(r=>r.params),[{p_workspace:"a",p_contact:"contact-a",p_event:"reply_received"},{p_workspace:"a",p_contact:"contact-a",p_event:"booking_created"}]);
 });

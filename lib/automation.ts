@@ -55,8 +55,14 @@ function audienceAllowed(cfg:Record<string,unknown>,tags:string[]) {
 export async function fireTrigger(workspaceId: string, contactId: string, ev: TriggerEvent, context: Record<string, unknown> = {}) {
   if (ev.type === "date_reached") throw new Error("Date triggers must use the scoped scheduler.");
   const db = supabaseAdmin();
-  const { data: owned } = checked(await db.from("contacts").select("id,tags").eq("workspace_id", workspaceId).eq("id", contactId).maybeSingle());
+  let { data: owned } = checked(await db.from("contacts").select("id,tags").eq("workspace_id", workspaceId).eq("id", contactId).maybeSingle());
   if (!owned) throw new Error("Automation contact is outside the workspace or missing.");
+  if(ev.type==="reply_received"||ev.type==="booking_created"){
+    checked(await db.rpc("stop_waiting_workflows",{p_workspace:workspaceId,p_contact:contactId,p_event:ev.type}));
+    // Cleanup may have changed audience marker tags. Reload before evaluating new runs.
+    owned=checked(await db.from("contacts").select("id,tags").eq("workspace_id",workspaceId).eq("id",contactId).maybeSingle()).data;
+    if(!owned)throw new Error("Automation contact disappeared during exit handling.");
+  }
   const { data: autos } = checked(await db
     .from("automations")
     .select("id, trigger_config")
