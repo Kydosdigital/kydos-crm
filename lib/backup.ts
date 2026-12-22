@@ -10,7 +10,7 @@ const TABLES = [
   "campaign_batches","campaign_batch_recipients","media_folders","media_assets","social_accounts",
   "post_media","post_destinations","publishing_jobs",
   "marketing_action_links","marketing_action_redemptions","workspace_notifications","marketing_suppressions","marketing_policy_audit",
-  "marketing_campaign_drafts","marketing_campaign_series","marketing_rate_limits","marketing_dispatch_reservations","marketing_reply_events","marketing_campaign_tests",
+  "marketing_campaign_drafts","marketing_campaign_series","marketing_booking_attributions","marketing_rate_limits","marketing_dispatch_reservations","marketing_reply_events","marketing_campaign_tests",
   "whatsapp_campaign_batches","whatsapp_campaign_recipients","marketing_email_engagement_events","calcom_booking_events","booking_email_settings","booking_email_jobs",
 ] as const;
 const EXCLUDED=["mail_connections","calendar_shares","meta_connect_sessions","meta_connect_candidates","social_account_credentials","meta_deletion_receipts","stripe_events","marketing_worker_health"];

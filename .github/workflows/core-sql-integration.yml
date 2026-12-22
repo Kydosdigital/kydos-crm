@@ -228,3 +228,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0068_recurring_campaign_series.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_series_assert.sql
+      - name: Marketing booking attribution, test exclusion and duplicate protection
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0069_marketing_booking_attribution.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_booking_attribution_assert.sql
