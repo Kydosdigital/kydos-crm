@@ -16,14 +16,15 @@ export async function audience(wsId: string, a: { tag?: string | null; listId?: 
     const { data: l, error } = await db.from("smart_lists").select("filter").eq("id", a.listId).eq("workspace_id", wsId).single();
     if (error || !l) throw new Error("Smart list not found.");
     const people = await matchList(wsId, l.filter, {requireComplete:true});
-    const ok = people.filter(c => channel === "email" ? c.email?.trim() && !c.email_opt_out : c.phone?.trim() && !c.sms_opt_out);
+    const ok = people.filter(c => channel === "email" ? c.email?.trim() && !c.email_opt_out : c.phone?.trim() && !(channel==='whatsapp'?(c.whatsapp_opt_out??c.sms_opt_out):c.sms_opt_out));
     return {total:ok.length,people:ok.length <= CAP[channel] ? ok : []};
   }
   if (!a.tag) throw new Error("Select a campaign audience.");
   const field=channel==="email" ? "email" : "phone";
   const optOut=channel==="email" ? "email_opt_out" : "sms_opt_out";
-  const r=await db.from("contacts").select("*",{count:"exact"}).eq("workspace_id",wsId).contains("tags",[a.tag])
-    .eq(optOut,false).not(field,"is",null).neq(field,"").order("id").limit(CAP[channel]+1);
+  let query=db.from("contacts").select("*",{count:"exact"}).eq("workspace_id",wsId).contains("tags",[a.tag]);
+  query=channel==="whatsapp"?query.or("whatsapp_opt_out.eq.false,and(whatsapp_opt_out.is.null,sms_opt_out.eq.false)"):query.eq(optOut,false);
+  const r=await query.not(field,"is",null).neq(field,"").order("id").limit(CAP[channel]+1);
   if (r.error || r.count === null || (r.count <= CAP[channel] && (r.data ?? []).length !== r.count)) throw new Error("Campaign audience could not be completely evaluated.");
   return {total:r.count,people:r.count <= CAP[channel] ? (r.data ?? []) as Contact[] : []};
 }

@@ -7,7 +7,7 @@ export type ListFilter = {
   created_within_days?: number; field?: string; q?: string;
 };
 
-type C = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; company: string | null; tags: string[]; custom: Record<string, unknown>; source: string | null; created_at: string; email_opt_out: boolean; sms_opt_out: boolean; workspace_id: string };
+type C = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; company: string | null; tags: string[]; custom: Record<string, unknown>; source: string | null; created_at: string; email_opt_out: boolean; sms_opt_out: boolean; whatsapp_opt_out?:boolean|null; workspace_id: string };
 
 /** Contacts matching a smart list filter. Capped at 5000 rows. */
 export async function matchList(wsId: string, f: ListFilter, options?: {requireComplete?: boolean}): Promise<C[]> {

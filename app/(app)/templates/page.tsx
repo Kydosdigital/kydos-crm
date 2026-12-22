@@ -10,7 +10,7 @@ export default async function Templates({ searchParams }: { searchParams: Promis
   const { data } = await (await supabaseServer()).from("email_templates").select("*").eq("workspace_id", ws.id).order("name");
   return (
     <Page>
-      <PageHeader title="Email templates" description="Open a contact and pick a template to fill the message box." />
+      <PageHeader title="Email templates" description="Use saved templates in contact messages or automation steps. Merge fields support defaults, for example {{greeting_name:-there}}." />
       {error && <Alert tone="danger">{error}</Alert>}
       <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
         <div className="flex flex-col gap-3">

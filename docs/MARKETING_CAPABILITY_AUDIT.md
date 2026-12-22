@@ -22,3 +22,6 @@ Scope: generic CRM tools; no campaign-specific template, contacts, offer prices 
 4. Confirmed trigger links and attribution, booking/reply cancellation, task/notification parity.
 5. Provider rate quotas, recurring and engagement-state queue support.
 6. Signed-in test workspace acceptance and separate provider tests. All sends remain disabled until authorised.
+
+## 0047 follow-up
+Adds generic fallback syntax, exact saved-email-template references, durable message attribution for automated email, CSV source/date and configured custom-field mapping, and per-channel consent evidence. New imports default to opted out when channel confirmation is absent, while existing records retain opt-outs and explicit declines are honoured. WhatsApp opt-out is separate from SMS; legacy null values fall back to existing phone suppression. No sender or campaign data created. Full global suppression, import preview/row-error export, per-campaign attribution beyond automated email, and WhatsApp session enforcement still remain.

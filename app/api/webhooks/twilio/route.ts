@@ -44,7 +44,7 @@ export async function POST(req: Request) {
 
   const body = params.Body ?? "";
   if (/^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*$/i.test(body)) {
-    await db.from("contacts").update({ sms_opt_out: true }).eq("id", contact.id);
+    await db.from("contacts").update(isWa?{whatsapp_opt_out:true}:{sms_opt_out:true}).eq("workspace_id",ws.id).eq("id", contact.id);
   }
   await db.from("messages").insert({
     workspace_id: ws.id,
@@ -55,6 +55,6 @@ export async function POST(req: Request) {
     status: "received",
     provider_id: params.MessageSid,
   });
-  await fireTrigger(ws.id, contact.id, { type: "reply_received" }, { channel: isWa ? "whatsapp" : "sms" });
+  if(!/^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*$/i.test(body))await fireTrigger(ws.id, contact.id, { type: "reply_received" }, { channel: isWa ? "whatsapp" : "sms",reply_text:body });
   return new Response("<Response/>", { headers: { "Content-Type": "text/xml" } });
 }

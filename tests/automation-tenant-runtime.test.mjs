@@ -24,7 +24,7 @@ function setup(overrides = {}, sendResult = { ok: true }, notifyFails = false) {
   }, from(table) {
     const q = { table, filters: [], op: "read" }; queries.push(q);
     const chain = { select() { return chain; }, eq(k,v) { q.filters.push([k,v]); return chain; }, gte() { return chain; }, gt(k,v) { q.filters.push([k,v]); return chain; }, lte() { return chain; }, order() { return chain; }, limit() { return chain; }, maybeSingle() { return chain; }, single() { return chain; }, insert(v) { q.op = "insert"; q.value = v; return chain; }, update(v) { q.op = "update"; q.value = v; return chain; }, then(resolve,reject) {
-      const defaults = { contacts: good({ id: run.contact_id }), workspaces: good({ id: "a", name: "A" }), automations: good({ id: run.automation_id, active: true }), automation_steps: good({ type: "send_email", config: {} }), automation_runs: good([run]), bookings: good(null), messages: { count: 0, error: null } };
+      const defaults = { contacts: good({ id: run.contact_id }), workspaces: good({ id: "a", name: "A" }), automations: good({ id: run.automation_id, active: true }), automation_steps: good({ type: "send_email", config: {} }), email_templates: good({subject:"Saved subject",body:"Saved body"}), automation_runs: good([run]), bookings: good(null), messages: { count: 0, error: null } };
       const result = q.op === "update" ? (overrides.releaseLost ? good(null) : good({id:"run-a"})) : q.op === "insert" ? good(null) : table === "automation_runs" ? (overrides.claimLost ? good(null) : good({id:"run-a"})) : (overrides[table] ?? defaults[table]);
       return Promise.resolve(result).then(resolve,reject);
     }};
@@ -177,4 +177,17 @@ test("reply guard stops a due step before provider",async()=>{
 test("workflow tag mutations delegate transactionally",async()=>{
  const h=setup({automation_steps:good({type:"remove_tag",config:{tag:"active"}})});
  await h.processDueRuns();assert.deepEqual(h.rpcCalls.find(c=>c.name==="mutate_workflow_tags").params,{p_workspace:"a",p_contact:"contact-a",p_add:[],p_remove:["active"]});
+});
+
+test("saved template is loaded in correct tenant and email has run attribution",async()=>{
+ const h=setup({automation_steps:good({type:"send_email_template",config:{template:"Saved"}})});
+ await h.processDueRuns();
+ assert.equal(h.sends.length,1);
+ assert.equal(h.sends[0][2],"Saved subject");assert.equal(h.sends[0][3],"Saved body");
+ assert.deepEqual(h.sends[0][4],{requireReceipt:true,automation:{runId:"run-a",stepPosition:0}});
+ assert.ok(has(h.queries.find(q=>q.table==="email_templates"),"workspace_id","a"));
+});
+test("missing saved template never sends",async()=>{
+ const h=setup({automation_steps:good({type:"send_email_template",config:{template:"Missing"}}),email_templates:good(null)});
+ await h.processDueRuns();assert.equal(h.sends.length,0);
 });

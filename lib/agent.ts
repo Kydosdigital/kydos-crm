@@ -67,7 +67,7 @@ export async function sendDraft(wsRow: Ws, draftId: string, options?: {auto?: bo
   try {
     const {data:c,error:contactError}=await db.from("contacts").select("*").eq("id",d.contact_id).eq("workspace_id",wsRow.id).single();
     if (contactError || !c) throw new Error("Contact unavailable");
-    if (d.channel==="email" ? !c.email || c.email_opt_out!==false : !c.phone || c.sms_opt_out!==false) throw new Error("Recipient blocked");
+    if (d.channel==="email" ? !c.email || c.email_opt_out!==false : !c.phone || (d.channel==="whatsapp"?(c.whatsapp_opt_out??c.sms_opt_out):c.sms_opt_out)!==false) throw new Error("Recipient blocked");
     let res:{ok:boolean;error?:string};
     if (d.channel==="email") {
       const {data:conn,error:connectionError}=await db.from("mail_connections").select("workspace_id").eq("workspace_id",wsRow.id).maybeSingle();

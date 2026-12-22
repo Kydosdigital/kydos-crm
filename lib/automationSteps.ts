@@ -13,6 +13,7 @@ export function parseSteps(text: string): StepRow[] {
     const pair = () => { const [a, ...b] = arg.split("|"); return [a.trim(), dec(b.join("|").trim())] as const; };
     let config: Record<string, unknown> = {};
     if (t === "send_email" || t === "notify") { const [subject, body] = pair(); config = { subject, body }; }
+    else if (t === "send_email_template") config = {template:arg};
     else if (t === "send_sms") config = { body: dec(arg) };
     else if (t === "wait") config = { hours: Number(arg) || 24 };
     else if (t === "add_tag" || t === "remove_tag") config = { tag: arg };
@@ -40,6 +41,7 @@ export function stepsToText(steps: StepRow[]): string {
     const g = (k: string) => String(c[k] ?? "");
     switch (t) {
       case "send_email": case "notify": return `${t}: ${g("subject")} | ${enc(g("body"))}`;
+      case "send_email_template": return `send_email_template: ${g("template")}`;
       case "send_sms": return `send_sms: ${enc(g("body"))}`;
       case "wait": return `wait: ${g("hours")}`;
       case "add_tag": case "remove_tag": return `${t}: ${g("tag")}`;

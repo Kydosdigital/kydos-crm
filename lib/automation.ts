@@ -247,8 +247,18 @@ async function advance(run: Run) {
   await assertClaim(run);
   switch (step.type) {
     case "send_email":
-      requireAccepted(await sendEmail(ws, contact, render(String(cfg.subject ?? ""), contact), render(String(cfg.body ?? ""), contact)), "Email");
+    case "send_email_template": {
+      let subject=String(cfg.subject??""),body=String(cfg.body??"");
+      if(step.type==="send_email_template"){
+        if(!cfg.template)throw new Error("Select a saved email template.");
+        const {data:template}=checked(await db.from("email_templates").select("subject,body").eq("workspace_id",ws.id).eq("name",String(cfg.template)).maybeSingle());
+        if(!template)throw new Error("Email template missing or ambiguous.");
+        subject=template.subject;body=template.body;
+      }
+      await assertClaim(run);
+      requireAccepted(await sendEmail(ws,contact,render(subject,contact),render(body,contact),{requireReceipt:true,automation:{runId:run.id,stepPosition:run.step_position}}),"Email");
       break;
+    }
     case "send_sms":
       requireAccepted(await sendSms(ws, contact, render(String(cfg.body ?? ""), contact)), "SMS");
       break;

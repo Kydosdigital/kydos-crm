@@ -121,3 +121,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0046_marketing_workflow_controls.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_workflow_assert.sql
+      - name: Marketing import and outbound attribution schema
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0047_marketing_personalisation_and_import.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_import_assert.sql

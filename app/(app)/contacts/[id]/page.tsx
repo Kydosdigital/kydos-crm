@@ -57,6 +57,7 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               {c.email_opt_out && <Badge tone="danger">Email opted out</Badge>}
               {c.sms_opt_out && <Badge tone="danger">SMS opted out</Badge>}
+              {(c.whatsapp_opt_out??c.sms_opt_out) && <Badge tone="danger">WhatsApp opted out</Badge>}
               {c.consent_note && <span className="inline-flex items-center gap-1 text-xs text-muted"><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Consent: {c.consent_note}</span>}
             </div>
           </div>
@@ -75,6 +76,7 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               <Field label="Consent note" className="col-span-2"><input name="consent_note" defaultValue={c.consent_note ?? ""} placeholder="Consent note" className="input" /></Field>
               <label className="check-row"><input type="checkbox" name="email_opt_out" defaultChecked={c.email_opt_out} className="checkbox" />Email opted out</label>
               <label className="check-row"><input type="checkbox" name="sms_opt_out" defaultChecked={c.sms_opt_out} className="checkbox" />SMS opted out</label>
+              <label className="check-row"><input type="checkbox" name="whatsapp_opt_out" defaultChecked={c.whatsapp_opt_out??c.sms_opt_out} className="checkbox" />WhatsApp opted out</label>
               <button className="btn btn-primary col-span-2 mt-1">Save changes</button>
             </form>
             <div className="mt-6 border-t border-line pt-5">

@@ -97,8 +97,8 @@ export async function POST(req: Request) {
           const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? `[${m.type}]`;
           if (c) {
             await db.from("messages").insert({ workspace_id: ws.id, contact_id: c.id, channel: "whatsapp", direction: "in", body: text, status: "received", provider_id: m.id });
-            await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp",reply_text:text });
-            if (/^\s*stop\s*$/i.test(text)) await db.from("contacts").update({ sms_opt_out: true }).eq("id", c.id);
+            if (/^\s*(stop|unsubscribe|stopall|quit|end)\s*$/i.test(text)) await db.from("contacts").update({ whatsapp_opt_out: true }).eq("workspace_id",ws.id).eq("id", c.id);
+            else await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp",reply_text:text });
           }
         }
         for (const s of v.statuses ?? []) {

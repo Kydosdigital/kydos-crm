@@ -52,23 +52,24 @@ export function verifyUnsubToken(contactId: string, token: string) {
 
 /** Replaces {{first_name}}, {{last_name}}, {{email}}, {{company}} placeholders. */
 export function render(template: string, c: Contact & { company?: string | null; custom?: Record<string, unknown> | null }, extra: Record<string, string> = {}) {
+  const scalar=(v:unknown)=>typeof v==="string"||typeof v==="number"||typeof v==="boolean"?String(v):"";
   const vars: Record<string, string> = {
-    ...Object.fromEntries(Object.entries(c.custom ?? {}).map(([k, v]) => [k, String(v ?? "")])),
+    ...Object.fromEntries(Object.entries(c.custom ?? {}).map(([k, v]) => [k, scalar(v)])),
     ...extra,
-    first_name: c.first_name ?? "there",
+    first_name: c.first_name?.trim() || "",
     last_name: c.last_name ?? "",
     email: c.email ?? "",
     company: c.company ?? "",
   };
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => vars[k] ?? "");
+  return template.replace(/\{\{\s*(\w+)\s*(?::-\s*([^{}]*?))?\s*\}\}/g, (_, k:string, fallback:string|undefined) => {const value=Object.hasOwn(vars,k)?vars[k]:"";return value.trim()?value:(fallback?.trim()??(k==="first_name"?"there":""));});
 }
 
 async function log(row: Record<string, unknown>) {
   await supabaseAdmin().from("messages").insert(row);
 }
 
-export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean }) {
-  const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body };
+export async function sendEmail(ws: Workspace, c: Contact, subject: string, body: string, options?: { requireReceipt?: boolean; automation?: {runId:string;stepPosition:number} }) {
+  const base = { workspace_id: ws.id, contact_id: c.id, channel: "email", direction: "out", subject, body,...(options?.automation?{automation_run_id:options.automation.runId,automation_step_position:options.automation.stepPosition}:{}) };
   if (!c.email || c.email_opt_out) {
     await log({ ...base, status: "failed", error: c.email ? "Contact opted out" : "No email address" });
     return { ok: false as const, error: "blocked" };

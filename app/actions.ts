@@ -437,7 +437,7 @@ export async function updateContact(fd: FormData) {
   const { error } = await db.from("contacts").update({
     first_name: s(fd, "first_name"), last_name: s(fd, "last_name"), email: s(fd, "email"),
     phone: toE164(s(fd, "phone")), company: s(fd, "company"), consent_note: s(fd, "consent_note"),
-    email_opt_out: fd.get("email_opt_out") === "on", sms_opt_out: fd.get("sms_opt_out") === "on",
+    email_opt_out: fd.get("email_opt_out") === "on", sms_opt_out: fd.get("sms_opt_out") === "on", whatsapp_opt_out:fd.get("whatsapp_opt_out")==="on",
   }).eq("id", id).eq("workspace_id", ws.id);
   if (error) redirect(`/contacts/${id}?error=` + encodeURIComponent(error.message));
   const old:string[]=before.tags??[];
@@ -472,7 +472,7 @@ export async function mergeContact(fd: FormData) {
     email: keep.email ?? other.email, phone: keep.phone ?? other.phone, company: keep.company ?? other.company,
     first_name: keep.first_name ?? other.first_name, last_name: keep.last_name ?? other.last_name,
     tags: Array.from(new Set([...(keep.tags ?? []), ...(other.tags ?? [])])),
-    email_opt_out: keep.email_opt_out || other.email_opt_out, sms_opt_out: keep.sms_opt_out || other.sms_opt_out,
+    email_opt_out: keep.email_opt_out || other.email_opt_out, sms_opt_out: keep.sms_opt_out || other.sms_opt_out, whatsapp_opt_out:(keep.whatsapp_opt_out??keep.sms_opt_out)||(other.whatsapp_opt_out??other.sms_opt_out),
     consent_note: keep.consent_note ?? other.consent_note,
   }).eq("id", keep.id).eq("workspace_id", ws.id));
   redirect(`/contacts/${keep.id}`);
@@ -564,58 +564,45 @@ export async function deleteTemplate(fd: FormData) {
 }
 
 // ───────── CSV import ─────────
-function parseCsv(text: string) {
-  const rows: string[][] = [];
-  let row: string[] = [], cur = "", q = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (q) {
-      if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === ",") { row.push(cur); cur = ""; }
-    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cur); cur = ""; if (row.some((x) => x.trim())) rows.push(row); row = []; }
-    else cur += ch;
-  }
-  row.push(cur);
-  if (row.some((x) => x.trim())) rows.push(row);
-  return rows;
-}
-
 export async function importContacts(fd: FormData) {
   const { ws } = await requireStaff();
-  const file = fd.get("file");
-  const consent = s(fd, "consent_note");
-  const extraTag = s(fd, "extra_tag");
-  if (!(file instanceof File) || file.size === 0) redirect("/contacts/import?error=Choose a CSV file");
-  const rows = parseCsv(await (file as File).text());
-  const head = rows.shift()!.map((h) => h.trim().toLowerCase());
-  const col = (...names: string[]) => head.findIndex((h) => names.includes(h));
-  const idx = {
-    first: col("first name", "first_name", "firstname"), last: col("last name", "last_name", "lastname"),
-    name: col("name", "contact name", "full name"), email: col("email", "email address"),
-    phone: col("phone", "phone number", "mobile"), company: col("company name", "company", "business name"),
-    tags: col("tags", "tag"),
-  };
-  const db = supabaseAdmin();
-  let created = 0, merged = 0, skipped = 0, failed = 0;
-  for (const r of rows) {
-    const g = (i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
-    let first = g(idx.first), last = g(idx.last);
-    if (!first && !last && idx.name >= 0) { const [f, ...l] = g(idx.name).split(" "); first = f ?? ""; last = l.join(" "); }
-    const email = g(idx.email).toLowerCase() || null;
-    const phone = toE164(g(idx.phone));
-    if (!email && !phone) { skipped++; continue; }
-    const tags = Array.from(new Set([...g(idx.tags).split(/[,;]/).map((t) => t.trim()).filter(Boolean), ...(extraTag ? [extraTag] : [])]));
-    let existing = null;
-    if (email) existing = (await db.from("contacts").select("*").eq("workspace_id", ws.id).ilike("email", email).maybeSingle()).data;
-    if (!existing && phone) existing = (await db.from("contacts").select("*").eq("workspace_id", ws.id).eq("phone", phone).maybeSingle()).data;
-    if (existing) {
-      const { error } = await db.from("contacts").update({ tags: Array.from(new Set([...(existing.tags ?? []), ...tags])), company: existing.company ?? (g(idx.company) || null) }).eq("id", existing.id).eq("workspace_id", ws.id);
-      if (error) failed++; else merged++;
-    } else {
-      const { error } = await db.from("contacts").insert({ workspace_id: ws.id, first_name: first || null, last_name: last || null, email, phone, company: g(idx.company) || null, source: "import", tags, consent_note: consent });
-      if (error) failed++; else created++;
-    }
+  const file=fd.get("file");
+  if(!(file instanceof File)||file.size===0||file.size>5_000_000) redirect("/contacts/import?error="+encodeURIComponent("Choose a CSV file up to 5 MB."));
+  const {parseContactCsv,compileContactImport}=await import("@/lib/contactImport");
+  const db=supabaseAdmin();
+  let rows:string[][],plan:ReturnType<typeof compileContactImport>;
+  try{
+    rows=parseContactCsv(await file.text());
+    if(rows.length<2||rows.length>5001)throw new Error("Use 1 to 5,000 data rows per import.");
+    const {data:fields,error}=await db.from("custom_fields").select("key,label,type,options").eq("workspace_id",ws.id);
+    if(error)throw new Error("Could not load custom field definitions.");
+    plan=compileContactImport(rows.shift()!,fields??[]);
+  }catch(e){redirect("/contacts/import?error="+encodeURIComponent(e instanceof Error?e.message:"Invalid CSV."));}
+  const defaults={extraTag:s(fd,"extra_tag"),source:s(fd,"source"),consentSource:s(fd,"consent_note"),consentDate:s(fd,"consent_date"),emailConsent:fd.get("email_consent")==="on",whatsappConsent:fd.get("whatsapp_consent")==="on"};
+  let created=0,merged=0,skipped=0,failed=0;
+  for(const row of rows){
+    try{
+      const {rawPhone,...p}=plan(row,defaults);
+      const phone=toE164(rawPhone);
+      if(rawPhone&&(!phone||!/^\+[1-9]\d{7,14}$/.test(phone)))throw new Error("Invalid phone");
+      if(!p.email&&!phone){skipped++;continue;}
+      const query=(field:string,value:string)=>db.from("contacts").select("*").eq("workspace_id",ws.id).eq(field,value).maybeSingle();
+      const [er,pr]=await Promise.all([p.email?query("email",p.email):Promise.resolve({data:null,error:null}),phone?query("phone",phone):Promise.resolve({data:null,error:null})]);
+      if(er.error||pr.error||(er.data&&pr.data&&er.data.id!==pr.data.id))throw new Error("Conflicting identifiers");
+      const current=er.data??pr.data;
+      if(current){
+        const custom={...(current.custom??{})};
+        for(const [k,v] of Object.entries(p.custom))if(custom[k]===undefined||custom[k]===null||custom[k]==="")custom[k]=v;
+        const consent={...(current.marketing_consent??{})};
+        for(const k of ["email","whatsapp"] as const)if(p.marketing_consent[k].status==="declined"||(!consent[k]&&p.marketing_consent[k].status==="confirmed"))consent[k]=p.marketing_consent[k];
+        const {error}=await db.from("contacts").update({tags:Array.from(new Set([...(current.tags??[]),...p.tags])),custom,company:current.company??p.company,marketing_consent:consent,
+          ...(p.marketing_consent.email.status==="declined"?{email_opt_out:true}:{}),...(p.marketing_consent.whatsapp.status==="declined"?{whatsapp_opt_out:true}:{})}).eq("id",current.id).eq("workspace_id",ws.id);
+        if(error)throw new Error("Merge failed");merged++;
+      }else{
+        const {error}=await db.from("contacts").insert({...p,workspace_id:ws.id,phone});
+        if(error)throw new Error("Insert failed");created++;
+      }
+    }catch{failed++;}
   }
   redirect(`/contacts/import?done=${created}&merged=${merged}&skipped=${skipped}&failed=${failed}`);
 }

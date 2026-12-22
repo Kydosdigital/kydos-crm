@@ -12,7 +12,7 @@ import { WorkflowSettings } from "@/components/ui/workflow-settings";
 import { StepBuilder } from "@/components/ui/step-builder";
 
 const STEP_ICON: Record<string, LucideIcon> = {
-  send_email: Mail, send_sms: MessageSquareText, send_whatsapp: MessageCircle, notify: Bell, webhook: Webhook,
+  send_email: Mail, send_email_template: Mail, send_sms: MessageSquareText, send_whatsapp: MessageCircle, notify: Bell, webhook: Webhook,
   wait: Clock, wait_weekday: Clock, wait_until: Clock, wait_before: Clock, wait_after: Clock,
   skip_if: GitBranch, skip_unless: GitBranch, split: Shuffle, stop_if_replied: OctagonX, end: OctagonX,
   add_tag: Tag, remove_tag: Tag, create_task: CheckSquare, move_stage: KanbanSquare, create_opportunity: KanbanSquare,

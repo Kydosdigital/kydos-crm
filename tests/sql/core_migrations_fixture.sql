@@ -36,3 +36,6 @@ alter table public.automations add column trigger_type text not null default 'co
 
 alter table public.workspaces add column agent_mode text not null default 'off';
 create table public.agent_drafts(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id),channel text not null,subject text,body text not null,status text not null default 'pending' check(status in ('pending','approved','rejected','sent','failed')),source text not null default 'manual',state text,error text,decided_at timestamptz);
+
+create table public.automation_steps(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),automation_id uuid not null references automations(id),position int not null,type text not null,config jsonb not null default '{}');
+create table public.messages(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id));
