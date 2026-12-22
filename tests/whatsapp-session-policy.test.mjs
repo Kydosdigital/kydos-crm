@@ -26,15 +26,20 @@ test('approved body variables and quick reply payloads are constructed in order'
 });
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
-const code=stripTypeScriptTypes(readFileSync(new URL('../lib/whatsapp.ts',import.meta.url),'utf8').replace(/^import .*;\n/gm,'' )).replace(/export async function/g,'async function');
-function harness({workspace=true,phone='+447700900000',optOut=false,last=new Date().toISOString(),log=true,approval=true,receipt=true,permit="allowed"}={}){
- const events=[];const db={from(table){const op={table,filters:[]};const q={select(){return q},eq(k,v){op.filters.push([k,v]);return q},not(){return q},order(){return q},limit(){return q},maybeSingle(){return Promise.resolve({data:table==='workspaces'?(workspace?{id:'ws'}:null):table==='contacts'?{phone,whatsapp_opt_out:optOut}:{provider_received_at:last}})},insert(row){events.push(['log',row]);return q},single(){return Promise.resolve({data:log?{id:'message'}:null})},update(row){events.push(['update',row]);return q},then(resolve){return Promise.resolve({error:null}).then(resolve)}};return q}};
- const api=new Function('supabaseAdmin','templateComponents','validTemplateIdentity','withinWhatsAppWindow','approvedWaTemplate','reserveMarketingDispatch','marketingMessageFields','fetch','process',code+'\nreturn {sendWhatsAppText,sendWhatsAppTemplate};')(()=>db,templateComponents,validTemplateIdentity,withinWhatsAppWindow,async()=>{events.push(['approval']);if(!approval)throw Error('not approved');return {components:[{type:'BODY',text:'Hi'}]}},async()=>{events.push(['reservation']);return permit;},(mode,campaign)=>({...mode&&{marketing_mode:mode},...campaign&&{marketing_campaign_draft_id:campaign.draftId}}),async(url,req)=>{events.push(['provider',JSON.parse(req.body)]);return {ok:true,json:async()=>({messages:receipt?[{id:'synthetic-id'}]:[]})}},{env:{WHATSAPP_TOKEN:'fake',WHATSAPP_PHONE_NUMBER_ID:'fake'}});
+import {ownsSharedMetaConnection} from '../lib/meta-workspace.ts';
+process.env.META_WORKSPACE_ID = 'ws';
+const code=stripTypeScriptTypes(readFileSync(new URL('../lib/whatsapp.ts',import.meta.url),'utf8').replace(/^import [^\r\n]+;\r?\n/gm,'' )).replace(/export async function/g,'async function');
+function harness({phone='+447700900000',optOut=false,last=new Date().toISOString(),log=true,approval=true,receipt=true,permit="allowed"}={}){
+ const events=[];const db={from(table){const op={table,filters:[]};const q={select(){return q},eq(k,v){op.filters.push([k,v]);return q},not(){return q},order(){return q},limit(){return q},maybeSingle(){return Promise.resolve({data:table==='contacts'?{phone,whatsapp_opt_out:optOut}:{provider_received_at:last}})},insert(row){events.push(['log',row]);return q},single(){return Promise.resolve({data:log?{id:'message'}:null})},update(row){events.push(['update',row]);return q},then(resolve){return Promise.resolve({error:null}).then(resolve)}};return q}};
+ const api=new Function('supabaseAdmin','ownsSharedMetaConnection','templateComponents','validTemplateIdentity','withinWhatsAppWindow','approvedWaTemplate','reserveMarketingDispatch','marketingMessageFields','fetch','process',code+'\nreturn {sendWhatsAppText,sendWhatsAppTemplate};')(()=>db,ownsSharedMetaConnection,templateComponents,validTemplateIdentity,withinWhatsAppWindow,async()=>{events.push(['approval']);if(!approval)throw Error('not approved');return {components:[{type:'BODY',text:'Hi'}]}},async()=>{events.push(['reservation']);return permit;},(mode,campaign)=>({...mode&&{marketing_mode:mode},...campaign&&{marketing_campaign_draft_id:campaign.draftId}}),async(url,req)=>{events.push(['provider',JSON.parse(req.body)]);return {ok:true,json:async()=>({messages:receipt?[{id:'synthetic-id'}]:[]})}},{env:{WHATSAPP_TOKEN:'fake',WHATSAPP_PHONE_NUMBER_ID:'fake'}});
  return {...api,events};
 }
 const ws={id:'ws'},contact={id:'c',phone:'+447700900000',first_name:'Alex',sms_opt_out:false};
 test('real sender routine prevents provider dispatch outside window, wrong workspace and opt-outs',async()=>{
- for(const options of [{last:null},{last:'2000-01-01T00:00:00.000Z'},{workspace:false},{optOut:true},{log:false}]){const h=harness(options);assert.equal((await h.sendWhatsAppText(ws,contact,'test')).ok,false);assert.equal(h.events.some(e=>e[0]==='provider'),false);}
+ for(const options of [{last:null},{last:'2000-01-01T00:00:00.000Z'},{optOut:true},{log:false}]){const h=harness(options);assert.equal((await h.sendWhatsAppText(ws,contact,'test')).ok,false);assert.equal(h.events.some(e=>e[0]==='provider'),false);}
+ const other=harness();
+ assert.equal((await other.sendWhatsAppText({id:'other'},contact,'test')).ok,false);
+ assert.deepEqual(other.events,[]);
 });
 test('template requires exact approval and prelog; provider acknowledgement is mandatory',async()=>{
  const rejected=harness({approval:false});assert.equal((await rejected.sendWhatsAppTemplate(ws,contact,'welcome',[])).ok,false);assert.equal(rejected.events.some(e=>e[0]==='provider'),false);

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 import { requireStaff, requireAdmin } from "@/lib/workspace";
+import { ownsSharedMetaConnection } from "@/lib/meta-workspace";
 import { sendEmail, sendSms, toE164 } from "@/lib/messaging";
 import { sendFromOutlook } from "@/lib/outlook";
 import { sendFromGmail } from "@/lib/google-workspace";
@@ -276,6 +277,9 @@ export async function sendMessage(fd: FormData) {
   else if (channel === "outlook") r = await sendFromOutlook(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "email") r = await sendEmail(ws, c, s(fd, "subject") ?? `Message from ${ws.name}`, body);
   else if (channel === "messenger" || channel === "instagram") r = await (await import("@/lib/social")).sendSocialDM(ws.id, c, channel, body);
+  else if (channel === "whatsapp" && ownsSharedMetaConnection(ws.id) && process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) {
+    r = await (await import("@/lib/whatsapp")).sendWhatsAppText(ws, c, body);
+  }
   else r = await sendSms(ws, c, body, channel);
   if (!r.ok) {
     await logActivity(ws.id, "user", `${channel} not sent`, "contact", id, r.error?.slice(0, 120));
@@ -1072,7 +1076,7 @@ export async function setLostReason(fd: FormData) {
 // ───────── WhatsApp templates ─────────
 export async function submitWaTemplate(fd: FormData) {
   const {ws}=await requireAdmin();
-  if(ws.slug!==(process.env.MCP_WORKSPACE_SLUG??"kydos-digital")) redirect("/whatsapp?error=WhatsApp%20is%20not%20assigned%20to%20this%20workspace");
+  if (!ownsSharedMetaConnection(ws.id)) redirect("/whatsapp?error=WhatsApp%20is%20not%20assigned%20to%20this%20workspace");
   const { createWaTemplate } = await import("@/lib/whatsappTemplates");
   const name = String(fd.get("name") ?? "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   const body = String(fd.get("body") ?? "").trim();
@@ -1090,7 +1094,7 @@ export async function submitWaTemplate(fd: FormData) {
 
 export async function removeWaTemplate(fd: FormData) {
   const {ws}=await requireAdmin();
-  if(ws.slug!==(process.env.MCP_WORKSPACE_SLUG??"kydos-digital")) redirect("/whatsapp?error=WhatsApp%20is%20not%20assigned%20to%20this%20workspace");
+  if (!ownsSharedMetaConnection(ws.id)) redirect("/whatsapp?error=WhatsApp%20is%20not%20assigned%20to%20this%20workspace");
   const { deleteWaTemplate } = await import("@/lib/whatsappTemplates");
   const r = await deleteWaTemplate(String(fd.get("name")));
   if (!r.ok) redirect("/whatsapp?error=" + encodeURIComponent(r.error));

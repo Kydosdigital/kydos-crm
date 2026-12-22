@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/workspace";
+import { ownsSharedMetaConnection } from "@/lib/meta-workspace";
 import { listWaTemplates } from "@/lib/whatsappTemplates";
 import { removeWaTemplate, submitWaTemplate } from "../../actions";
 import { MessageCircle, Plus } from "lucide-react";
@@ -11,7 +12,7 @@ const TONE = { APPROVED: "success", PENDING: "warning", REJECTED: "danger", PAUS
 export default async function WhatsApp({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
   const { msg, error } = await searchParams;
   const {ws}=await requireAdmin();
-  if(ws.slug!==(process.env.MCP_WORKSPACE_SLUG??"kydos-digital")) return <Page><PageHeader title="WhatsApp templates"/><Alert tone="warning">WhatsApp is not assigned to this workspace.</Alert></Page>;
+  if (!ownsSharedMetaConnection(ws.id)) return <Page><PageHeader title="WhatsApp templates"/><Alert tone="warning">WhatsApp is not assigned to this workspace.</Alert></Page>;
   const res = await listWaTemplates();
   return (
     <Page>

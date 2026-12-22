@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "./supabase/admin";
 import { GOOGLE_WORKSPACE_ENV } from "./google-workspace-oauth";
 import { googleConnectionStatus } from "./google-workspace";
+import { ownsSharedMetaConnection } from "./meta-workspace";
 
 export type Status = "connected" | "needs_setup" | "error";
 export type Integration = {
@@ -9,6 +10,7 @@ export type Integration = {
   workspaceCheck?: (workspaceId: string) => Promise<{ status: Status; detail: string; last: string | null }>;
   activity?: (wsId: string) => Promise<string | null>; // latest activity timestamp
   syncable?: boolean;
+  workspaceAllowed?: (workspaceId: string) => boolean;
 };
 const env = (k: string) => process.env[k];
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -24,11 +26,11 @@ const lastSource = (src: string) => async (ws: string) => (await supabaseAdmin()
 export const INTEGRATIONS: Integration[] = [
   { key: "email", name: "Email (Resend)", what: "Sending, delivery, opens, clicks and bounces", envs: ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET"], setup: "Verify your domain in Resend and add the webhook to /api/webhooks/resend.",
     check: async () => { const r = await j("https://api.resend.com/domains", { headers: { Authorization: `Bearer ${env("RESEND_API_KEY")}` } }); const d = (r.body.data as { name: string; status: string }[] | undefined) ?? []; return { ok: r.ok, detail: r.ok ? d.map((x) => `${x.name}: ${x.status}`).join(", ") || "No domains" : `Resend ${r.status}` }; }, activity: lastMsg("email") },
-  { key: "facebook", name: "Facebook and Instagram", what: "Lead ads, Messenger and Instagram DMs, Conversions API", envs: ["META_PAGE_TOKEN", "META_APP_SECRET", "META_VERIFY_TOKEN"], setup: "Add the Page token and app secret in Vercel, then point the Meta webhook at /api/webhooks/meta.",
-    check: async () => { const r = await j(`${GRAPH}/me?fields=name,id&access_token=${env("META_PAGE_TOKEN")}`); return { ok: r.ok, detail: r.ok ? `Page: ${r.body.name}` : String((r.body.error as { message?: string })?.message ?? `Meta ${r.status}`) }; },
+  { key: "facebook", name: "Facebook and Instagram", what: "Lead ads, Messenger and Instagram DMs, Conversions API", envs: ["META_WORKSPACE_ID", "META_PAGE_ID", "META_PAGE_TOKEN", "META_APP_SECRET", "META_VERIFY_TOKEN"], setup: "Add the Page ID, token and app secret in Vercel, then point the Meta webhook at /api/webhooks/meta.", workspaceAllowed: ownsSharedMetaConnection,
+    check: async () => { const r = await j(`${GRAPH}/me?fields=name,id`, { headers: { Authorization: `Bearer ${env("META_PAGE_TOKEN")}` } }); const ok = r.ok && r.body.id === env("META_PAGE_ID"); return { ok, detail: ok ? `Page: ${r.body.name}${env("META_INSTAGRAM_ACCOUNT_ID") ? "" : " · Instagram needs setup"}` : String((r.body.error as { message?: string })?.message ?? "The token does not match the configured Page.") }; },
     activity: async (ws) => { const a = await lastMsg("messenger")(ws), b = await lastMsg("instagram")(ws), c = await lastSource("facebook-lead-ad")(ws); return [a, b, c].filter(Boolean).sort().pop() ?? null; }, syncable: true },
-  { key: "whatsapp", name: "WhatsApp Business", what: "Template and 24-hour window messaging, inbound replies", envs: ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_WABA_ID"], setup: "Add the permanent token and phone number ID in Vercel.",
-    check: async () => { const r = await j(`${GRAPH}/${env("WHATSAPP_PHONE_NUMBER_ID")}?fields=display_phone_number,verified_name,quality_rating&access_token=${env("WHATSAPP_TOKEN")}`); return { ok: r.ok, detail: r.ok ? `${r.body.verified_name} ${r.body.display_phone_number} (quality ${r.body.quality_rating ?? "n/a"})` : String((r.body.error as { message?: string })?.message ?? `Meta ${r.status}`) }; }, activity: lastMsg("whatsapp") },
+  { key: "whatsapp", name: "WhatsApp Business", what: "Template and 24-hour window messaging, inbound replies", envs: ["META_WORKSPACE_ID", "META_APP_SECRET", "META_VERIFY_TOKEN", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_WABA_ID"], setup: "Add the permanent token and account and phone IDs in Vercel.", workspaceAllowed: ownsSharedMetaConnection,
+    check: async () => { const r = await j(`${GRAPH}/${env("WHATSAPP_PHONE_NUMBER_ID")}?fields=display_phone_number,verified_name,quality_rating`, { headers: { Authorization: `Bearer ${env("WHATSAPP_TOKEN")}` } }); return { ok: r.ok, detail: r.ok ? `${r.body.verified_name} ${r.body.display_phone_number} (quality ${r.body.quality_rating ?? "n/a"})` : String((r.body.error as { message?: string })?.message ?? `Meta ${r.status}`) }; }, activity: lastMsg("whatsapp") },
   { key: "twilio", name: "Twilio (SMS and calls)", what: "Text messages, click-to-call, call forwarding, missed-call alerts", envs: ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"], setup: "Add the Twilio SID and auth token, then set the number's voice webhook to /api/webhooks/twilio-voice.",
     check: async () => { const r = await j(`https://api.twilio.com/2010-04-01/Accounts/${env("TWILIO_ACCOUNT_SID")}.json`, { headers: { Authorization: "Basic " + Buffer.from(`${env("TWILIO_ACCOUNT_SID")}:${env("TWILIO_AUTH_TOKEN")}`).toString("base64") } }); return { ok: r.ok, detail: r.ok ? `Account ${r.body.friendly_name} (${r.body.status})` : `Twilio ${r.status}` }; },
     activity: async (ws) => { const a = await lastMsg("sms")(ws); const c = (await supabaseAdmin().from("call_logs").select("created_at").eq("workspace_id", ws).order("created_at", { ascending: false }).limit(1).maybeSingle()).data?.created_at ?? null; return [a, c].filter(Boolean).sort().pop() ?? null; } },
@@ -54,6 +56,9 @@ export const INTEGRATIONS: Integration[] = [
 
 export async function inspect(wsId: string) {
   return Promise.all(INTEGRATIONS.map(async (i) => {
+    if (i.workspaceAllowed && !i.workspaceAllowed(wsId)) {
+      return { key: i.key, name: i.name, what: i.what, setup: "", status: "needs_setup" as const, detail: "No account connected to this workspace.", last: null, syncable: false };
+    }
     const missing = i.envs.filter((e) => !env(e));
     const hasKeys = missing.length === 0;
     let status: Status = hasKeys ? "connected" : "needs_setup";

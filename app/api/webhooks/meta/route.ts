@@ -7,13 +7,12 @@ import { sendMetaEvent } from "@/lib/capi";
 import { metaInboundTime } from "@/lib/whatsappPolicy";
 import { receiveSocialDM } from "@/lib/social";
 
-// Meta app -> Webhooks. Callback URL: <app>/api/webhooks/meta, verify token = META_VERIFY_TOKEN.
-// Subscribe: Page > leadgen (Facebook lead forms); WhatsApp Business Account > messages (inbound replies and delivery status).
-// Env: META_VERIFY_TOKEN, META_APP_SECRET, META_PAGE_TOKEN (page access token with leads_retrieval), MCP_WORKSPACE_SLUG.
+// Subscribe to Page leadgen and messages, Instagram messages, and WhatsApp Business Account messages.
 
 export function GET(req: Request) {
   const u = new URL(req.url);
-  if (u.searchParams.get("hub.mode") === "subscribe" && u.searchParams.get("hub.verify_token") === process.env.META_VERIFY_TOKEN) {
+  const token = process.env.META_VERIFY_TOKEN;
+  if (token && u.searchParams.get("hub.mode") === "subscribe" && u.searchParams.get("hub.verify_token") === token) {
     return new Response(u.searchParams.get("hub.challenge") ?? "", { status: 200 });
   }
   return new Response("Forbidden", { status: 403 });
@@ -30,7 +29,9 @@ type LeadField = { name: string; values: string[] };
 
 async function handleLead(wsId: string, leadgenId: string, formId?: string) {
   const db = supabaseAdmin();
-  const r = await fetch(`https://graph.facebook.com/v23.0/${leadgenId}?access_token=${process.env.META_PAGE_TOKEN}`);
+  const token = process.env.META_PAGE_TOKEN;
+  if (!token) return;
+  const r = await fetch(`https://graph.facebook.com/v23.0/${leadgenId}`, { headers: { Authorization: `Bearer ${token}` } });
   const j = (await r.json()) as { field_data?: LeadField[]; error?: { message: string } };
   if (!r.ok || !j.field_data) {
     await notifyOwner(wsId, "Facebook lead could not be fetched", `Lead ${leadgenId}: ${j.error?.message ?? r.status}`);
@@ -70,23 +71,37 @@ async function handleLead(wsId: string, leadgenId: string, formId?: string) {
 export async function POST(req: Request) {
   const raw = await req.text();
   if (!validSignature(raw, req.headers.get("x-hub-signature-256"))) return new Response("Invalid signature", { status: 403 });
-  const body = JSON.parse(raw);
+  let body;
+  try { body = JSON.parse(raw); }
+  catch { return new Response("Invalid payload", { status: 400 }); }
+  if (!Array.isArray(body?.entry)) return new Response("Invalid payload", { status: 400 });
+
+  const workspaceId = process.env.META_WORKSPACE_ID;
+  const assetId = body.object === "page" ? process.env.META_PAGE_ID
+    : body.object === "instagram" ? process.env.META_INSTAGRAM_ACCOUNT_ID
+    : body.object === "whatsapp_business_account" ? process.env.WHATSAPP_WABA_ID
+    : undefined;
+  if (!workspaceId || !assetId) return new Response("ok");
+  const entries = body.entry.filter((entry: { id?: string } | null) => String(entry?.id) === assetId);
+  if (!entries.length) return new Response("ok");
+
   const db = supabaseAdmin();
-  const { data: ws } = await db.from("workspaces").select("id").eq("slug", process.env.MCP_WORKSPACE_SLUG ?? "kydos-digital").single();
+  const { data: ws, error } = await db.from("workspaces").select("id").eq("id", workspaceId).maybeSingle();
+  if (error) return new Response("Workspace unavailable", { status: 503 });
   if (!ws) return new Response("ok");
 
-  for (const entry of body.entry ?? []) {
+  for (const entry of entries) {
     // Messenger (object "page") and Instagram DMs (object "instagram") arrive as entry.messaging[]
     for (const ev of entry.messaging ?? []) {
-      if (ev.message && !ev.message.is_echo && ev.sender?.id) {
+      if (body.object !== "whatsapp_business_account" && ev.message && !ev.message.is_echo && ev.sender?.id) {
         try { await receiveSocialDM(ws.id, body.object === "instagram" ? "instagram" : "messenger", String(ev.sender.id), ev.message.text ?? "[attachment]", ev.message.mid); } catch (e) { console.error("dm", e); }
       }
     }
     for (const ch of entry.changes ?? []) {
-      if (ch.field === "leadgen") {
+      if (body.object === "page" && ch.field === "leadgen") {
         try { await handleLead(ws.id, ch.value.leadgen_id, ch.value.form_id); } catch (e) { console.error("lead", e); }
       }
-      if (ch.field === "messages") {
+      if (body.object === "whatsapp_business_account" && ch.field === "messages") {
         const v = ch.value ?? {};
         if (!process.env.WHATSAPP_PHONE_NUMBER_ID || String(v.metadata?.phone_number_id ?? "") !== process.env.WHATSAPP_PHONE_NUMBER_ID) continue;
         for (const m of v.messages ?? []) {

@@ -1,4 +1,5 @@
 import {reserveMarketingDispatch,marketingMessageFields,type MarketingMode,type CampaignAttribution} from "./marketingProtection";
+import { ownsSharedMetaConnection } from "./meta-workspace";
 import { supabaseAdmin } from "./supabase/admin";
 import { templateComponents, validTemplateIdentity, withinWhatsAppWindow } from "./whatsappPolicy";
 
@@ -15,8 +16,7 @@ async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<
   try {
     const token = process.env.WHATSAPP_TOKEN, phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
     if (!token || !phoneId) throw new Error("WhatsApp is not configured");
-    const {data: configured,error: workspaceError} = await db.from("workspaces").select("id").eq("slug",process.env.MCP_WORKSPACE_SLUG ?? "kydos-digital").eq("id",ws.id).maybeSingle();
-    if (workspaceError || !configured) throw new Error("WhatsApp number is not assigned to this workspace");
+    if (!ownsSharedMetaConnection(ws.id)) throw new Error("WhatsApp number is not assigned to this workspace");
     const {data: current,error: contactError} = await db.from("contacts").select("phone,sms_opt_out,whatsapp_opt_out").eq("workspace_id",ws.id).eq("id",c.id).maybeSingle();
     if(contactError||!current||!current.phone||current.phone!==c.phone||(current.whatsapp_opt_out??current.sms_opt_out)) throw new Error("Contact unavailable or opted out");
     if(freeText){
