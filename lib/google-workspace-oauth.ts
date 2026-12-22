@@ -37,7 +37,9 @@ export function googleWorkspaceConfig() {
 
 type GoogleConfig = NonNullable<ReturnType<typeof googleWorkspaceConfig>>;
 
-export function googleAuthorization(config: GoogleConfig) {
+export const GOOGLE_SHEETS_SCOPES = ["https://www.googleapis.com/auth/drive.file"];
+
+export function googleAuthorization(config: GoogleConfig, scopes: string[] = GOOGLE_WORKSPACE_SCOPES) {
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -45,7 +47,7 @@ export function googleAuthorization(config: GoogleConfig) {
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     response_type: "code",
-    scope: GOOGLE_WORKSPACE_SCOPES.join(" "),
+    scope: scopes.join(" "),
     access_type: "offline",
     prompt: "select_account consent",
     state,
@@ -57,7 +59,7 @@ export function googleAuthorization(config: GoogleConfig) {
 
 export function grantedGoogleScopes(scope: string | undefined) {
   const granted = new Set(scope?.split(/\s+/));
-  return GOOGLE_WORKSPACE_SCOPES.every((required) => granted.has(required));
+  return GOOGLE_WORKSPACE_SCOPES.every((value) => granted.has(value));
 }
 
 export class GoogleApiError extends Error {
