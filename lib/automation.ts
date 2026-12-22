@@ -206,7 +206,7 @@ async function advance(run: Run) {
     db.from("automation_steps").select("*").eq("workspace_id", run.workspace_id).eq("automation_id", run.automation_id).eq("position", run.step_position).maybeSingle(),
     db.from("contacts").select("*").eq("workspace_id", run.workspace_id).eq("id", run.contact_id).single(),
     db.from("workspaces").select("*").eq("id", run.workspace_id).single(),
-    db.from("automations").select("id,active,trigger_config").eq("workspace_id", run.workspace_id).eq("id", run.automation_id).maybeSingle(),
+    db.from("automations").select("id,active,trigger_config,trigger_type").eq("workspace_id", run.workspace_id).eq("id", run.automation_id).maybeSingle(),
   ]);
   const { data: step } = checked(stepResult);
   const { data: contact } = checked(contactResult);
@@ -246,6 +246,7 @@ async function advance(run: Run) {
   const bookingId = run.context?.booking_id as string | undefined;
   const { data: booking } = bookingId ? checked(await db.from("bookings").select("*").eq("workspace_id", run.workspace_id).eq("contact_id", run.contact_id).eq("id", bookingId).maybeSingle()) : { data: null };
   if (bookingId && !booking) throw new Error("Automation booking is missing or belongs to another contact.");
+  if(booking?.status==="cancelled"&&automation.trigger_type==="booking_created"){await finish("stopped");return;}
   const when = booking ? new Date(booking.start_time) : null;
   const fmt = (o: Intl.DateTimeFormatOptions) => (when ? new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", ...o }).format(when) : "");
   const extra: Record<string, string> = {

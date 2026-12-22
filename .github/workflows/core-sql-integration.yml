@@ -200,3 +200,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0061_marketing_message_attribution.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_performance_assert.sql
+      - name: Atomic booking lifecycle, duplicate protection and reminder exits
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0062_atomic_calcom_booking_events.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/atomic_calcom_booking_assert.sql
