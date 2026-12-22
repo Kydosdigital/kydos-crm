@@ -23,10 +23,10 @@ test("subscription id is read from both Stripe invoice shapes", () => {
   assert.equal(invoiceSubscriptionId({ parent: null }), undefined);
 });
 
-test("numbers follow the last one issued", () => {
-  assert.equal(nextNumber("invoice", null), "INV-0001");
-  assert.equal(nextNumber("invoice", "EST-0007"), "INV-0008");
-  assert.equal(nextNumber("estimate", "INV-0009", 1), "EST-0011");
+test("numbers follow the highest one issued with the prefix", () => {
+  assert.equal(nextNumber("INV-", []), "INV-0001");
+  assert.equal(nextNumber("INV-", ["INV-0007", "INV-0002"]), "INV-0008");
+  assert.equal(nextNumber("EST-", ["EST-0009"], 1), "EST-0011");
 });
 
 test("webhook signature accepts any current secret's signature and rejects others", () => {

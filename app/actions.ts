@@ -1,6 +1,6 @@
 "use server";
 
-import { nextNumber, payLink } from "@/lib/billing";
+import { payLink } from "@/lib/billing";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -805,67 +805,6 @@ export async function toggleTaskBoard(fd: FormData) {
     .eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).select("id").maybeSingle();
   if (error || !data) redirect("/tasks?error=" + encodeURIComponent("Could not update task. Please try again"));
   revalidatePath("/tasks");
-}
-
-// ───────── Invoices ─────────
-export async function createInvoice(fd: FormData) {
-  const { ws } = await requireStaff();
-  const db = await supabaseServer();
-  const contactId = String(fd.get("contact_id"));
-  const kind = fd.get("kind") === "estimate" ? "estimate" : "invoice";
-  if (!(await contactInWorkspace(db, ws.id, contactId))) redirect("/invoices?error=" + encodeURIComponent("Contact not found"));
-  const fields = { workspace_id: ws.id, contact_id: contactId, kind, description: s(fd, "description") ?? "Services", amount_gbp: Number(fd.get("amount")) || 0, due_date: s(fd, "due_date") };
-  const { data: last } = await db.from("invoices").select("number").eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  let number = "";
-  let inv: { id: string } | null = null;
-  let failure = "Could not create";
-  // Retry when another invoice took the number first (unique workspace_id, number).
-  for (let attempt = 0; attempt < 5 && !inv; attempt++) {
-    number = nextNumber(kind, last?.number, attempt);
-    const res = await db.from("invoices").insert({ ...fields, number }).select("id").single();
-    inv = res.data;
-    if (res.error) { failure = res.error.message; if (res.error.code !== "23505") break; }
-  }
-  if (!inv) redirect("/invoices?error=" + encodeURIComponent(failure));
-  let note = "";
-  if (kind === "invoice") {
-    if (process.env.STRIPE_SECRET_KEY) await db.from("invoices").update({ pay_url: payLink("invoice", inv.id) }).eq("id", inv.id);
-    else note = "Created without a payment link: add STRIPE_SECRET_KEY in Vercel.";
-  }
-  await logActivity(ws.id, "user", `created ${kind} ${number}`, "invoice", inv.id);
-  redirect("/invoices" + (note ? `?error=${encodeURIComponent(note)}` : ""));
-}
-export async function sendInvoice(fd: FormData) {
-  const { ws } = await requireStaff();
-  const db = await supabaseServer();
-  const { data: inv } = await db.from("invoices").select("*").eq("id", String(fd.get("id"))).single();
-  if (!inv) return;
-  const { data: c } = await db.from("contacts").select("*").eq("id", inv.contact_id).single();
-  if (!c) return;
-  if (inv.status === "void" || inv.status === "paid") return;
-  // Give older rows (no link, or a Stripe link that has expired) the lasting CRM link.
-  if (inv.kind === "invoice" && process.env.STRIPE_SECRET_KEY) {
-    inv.pay_url = payLink("invoice", inv.id);
-    await db.from("invoices").update({ pay_url: inv.pay_url }).eq("id", inv.id);
-  }
-  const due = inv.due_date ? ` Due ${inv.due_date}.` : "";
-  const body = inv.kind === "estimate"
-    ? `Hi ${c.first_name || "there"},\n\nHere is your estimate ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.\n\nReply to this email to accept it and we will get started.\n\nBest wishes,\n${ws.name}`
-    : `Hi ${c.first_name || "there"},\n\nInvoice ${inv.number}: ${inv.description}, £${Number(inv.amount_gbp).toFixed(2)}.${due}\n\n${inv.pay_url ? `Pay securely online: ${inv.pay_url}` : "Reply to this email for payment details."}\n\nThank you,\n${ws.name}`;
-  const r = await sendEmail(ws, c, `${inv.kind === "estimate" ? "Estimate" : "Invoice"} ${inv.number} from ${ws.name}`, body);
-  if (r.ok) await db.from("invoices").update({ status: "sent" }).eq("id", inv.id);
-  revalidatePath("/invoices");
-}
-export async function setInvoiceStatus(fd: FormData) {
-  const { ws } = await requireStaff();
-  const status = String(fd.get("status"));
-  if (status !== "paid" && status !== "void") return;
-  const { data, error } = await (await supabaseServer()).from("invoices")
-    .update({ status, ...(status === "paid" ? { paid_at: new Date().toISOString() } : {}) })
-    .eq("id", String(fd.get("id"))).eq("workspace_id", ws.id).neq("status", "paid").select("stripe_session_id").maybeSingle();
-  if (error) redirect("/invoices?error=" + encodeURIComponent("Could not update the invoice. Please try again"));
-  if (data?.stripe_session_id) await (await import("@/lib/stripe")).expireSession(data.stripe_session_id);
-  revalidatePath("/invoices");
 }
 
 // ───────── Retainers (monthly card subscriptions) ─────────

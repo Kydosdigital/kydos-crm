@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { verifyPayToken } from "@/lib/billing";
-import { createPayLink, createRetainerLink, openSessionUrl } from "@/lib/stripe";
+import { verifyPayToken, viewLink } from "@/lib/billing";
+import { dueNow, pence } from "@/lib/money";
+import { createPayLink, createRetainerLink, expireSession, openSessionUrl } from "@/lib/stripe";
 
 // Public: the signed token in the emailed link is the only credential.
 export async function GET(req: Request, { params }: { params: Promise<{ kind: string; id: string }> }) {
@@ -23,11 +24,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   const { data: c } = await db.from("contacts").select("email").eq("id", row.contact_id).maybeSingle();
   try {
     if (kind === "invoice") {
-      const open = row.stripe_session_id ? await openSessionUrl(row.stripe_session_id) : null;
+      // The amount due now: the next instalment, or the balance.
+      const due = dueNow(row);
+      if (due.amount <= 0) return say("This invoice has already been paid. Thank you.");
+      const open = row.stripe_session_id && row.stripe_session_amount === pence(due.amount) ? await openSessionUrl(row.stripe_session_id) : null;
       if (open) return go(open);
-      const s = await createPayLink({ id: row.id, number: row.number, description: row.description, amount_gbp: row.amount_gbp, email: c?.email });
+      if (row.stripe_session_id) await expireSession(row.stripe_session_id);
+      // Keep the card only when the invoice belongs to an automatic series that has none yet.
+      const { data: series } = row.recurring_id ? await db.from("recurring_invoices").select("auto_charge,stripe_payment_method_id,status").eq("id", row.recurring_id).maybeSingle() : { data: null };
+      const s = await createPayLink({
+        id: row.id, number: row.number, description: due.label ? `${due.label}: ${row.description}` : row.description, amount_gbp: due.amount, email: c?.email,
+        saveCard: Boolean(series?.auto_charge && !series.stripe_payment_method_id && series.status === "active"), returnUrl: viewLink(row.id),
+      });
       if (!s) return say("Online payment is not available yet. Please reply to our email.", 503);
-      await db.from("invoices").update({ stripe_session_id: s.sessionId }).eq("id", row.id);
+      await db.from("invoices").update({ stripe_session_id: s.sessionId, stripe_session_amount: pence(due.amount) }).eq("id", row.id);
       return go(s.url);
     }
     const s = await createRetainerLink({ id: row.id, description: row.description, amount_gbp: row.amount_gbp, email: c?.email });

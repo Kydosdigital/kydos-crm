@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "./supabase/admin";
 
-const TABLES = ["contacts", "opportunities", "pipelines", "stages", "notes", "tasks", "messages", "automations", "automation_steps", "bookings", "custom_fields", "smart_lists", "hosted_forms", "email_templates", "knowledge_items", "snippets"];
+const TABLES = ["contacts", "opportunities", "pipelines", "stages", "notes", "tasks", "messages", "automations", "automation_steps", "bookings", "custom_fields", "smart_lists", "hosted_forms", "email_templates", "knowledge_items", "snippets", "invoices", "payments", "retainers", "recurring_invoices", "products", "billing_settings"];
 
 /** Builds a full JSON export for one workspace (used by the nightly backup and the manual download). */
 export async function exportWorkspace(wsId: string) {

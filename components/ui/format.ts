@@ -29,6 +29,7 @@ export type Tone = "neutral" | "success" | "warning" | "danger" | "info" | "bran
 const TONES: Record<string, Tone> = {
   // money
   paid: "success", sent: "info", draft: "neutral", void: "neutral", overdue: "danger",
+  "part paid": "warning", refunded: "neutral", paused: "warning",
   // retainers
   active: "success", pending: "warning", past_due: "danger", cancelled: "neutral",
   // proposals

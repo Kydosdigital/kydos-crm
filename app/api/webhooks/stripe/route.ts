@@ -1,12 +1,13 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { expireSession, verifyStripe } from "@/lib/stripe";
+import { paymentIntentCard, verifyStripe } from "@/lib/stripe";
+import { recordPayment } from "@/lib/accounting";
 import { invoiceSubscriptionId } from "@/lib/billing";
 import { fireTrigger } from "@/lib/automation";
 import { notifyOwner } from "@/lib/notify";
 import { sendMetaEvent } from "@/lib/capi";
 import { logActivity } from "@/lib/log";
 
-// Stripe > Developers > Webhooks > <app>/api/webhooks/stripe, events checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, invoice.payment_failed, customer.subscription.deleted. Secret = STRIPE_WEBHOOK_SECRET.
+// Stripe > Developers > Webhooks > <app>/api/webhooks/stripe, events checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, invoice.payment_failed, customer.subscription.deleted, charge.refunded, payment_intent.succeeded. Secret = STRIPE_WEBHOOK_SECRET.
 export async function POST(req: Request) {
   const raw = await req.text();
   if (!verifyStripe(raw, req.headers.get("stripe-signature"))) return new Response("Invalid signature", { status: 403 });
@@ -38,6 +39,9 @@ export async function POST(req: Request) {
     const { data: r } = await db.from("retainers").select("*").eq("stripe_subscription_id", subId).maybeSingle();
     if (!r) return new Response("ok");
     if (ev.type === "invoice.paid") {
+      // The ledger key makes a redelivered event a no-op, so a payment is counted once.
+      const { error: ledger } = await db.from("payments").insert({ workspace_id: r.workspace_id, contact_id: r.contact_id, retainer_id: r.id, amount: Number(o.amount_paid) / 100 || Number(r.amount_gbp), method: "card", reference: r.description, stripe_key: o.id });
+      if (ledger) return ledger.code === "23505" ? new Response("ok") : new Response("Try again", { status: 500 });
       await db.from("retainers").update({ status: "active", last_paid_at: new Date().toISOString(), paid_count: (r.paid_count ?? 0) + 1 }).eq("id", r.id);
       await db.from("notes").insert({ workspace_id: r.workspace_id, contact_id: r.contact_id, body: `Retainer payment received: £${r.amount_gbp}` });
       await logActivity(r.workspace_id, "stripe", "retainer paid", "retainer", r.id, `£${r.amount_gbp}`);
@@ -53,36 +57,45 @@ export async function POST(req: Request) {
     }
     return new Response("ok");
   }
+  // Automatic charges to a saved card. A safety net if the scheduler did not hear Stripe's answer; the key stops double counting.
+  if (ev.type === "payment_intent.succeeded") {
+    const invoiceId = o.metadata?.invoice_id as string | undefined;
+    if (!invoiceId || !/^[0-9a-f-]{36}$/i.test(invoiceId) || o.currency !== "gbp") return new Response("ok");
+    const res = await recordPayment(db, invoiceId, { amount: Number(o.amount_received) / 100, method: "card", reference: "Saved card", stripeKey: o.id, paymentIntent: o.id });
+    return res.error && res.error !== "Invoice not found" ? new Response("Try again", { status: 500 }) : new Response("ok");
+  }
+  if (ev.type === "charge.refunded") {
+    const intent = o.payment_intent as string | undefined;
+    if (!intent) return new Response("ok");
+    const { data: rows, error } = await db.from("payments").select("invoice_id,amount").eq("stripe_payment_intent", intent);
+    if (error) return new Response("Try again", { status: 500 });
+    const invoiceId = rows?.find((r) => r.invoice_id)?.invoice_id as string | undefined;
+    if (!invoiceId) return new Response("ok");
+    // Stripe reports the running total refunded on the charge; record only what is new.
+    const already = -(rows ?? []).filter((r) => Number(r.amount) < 0).reduce((a, r) => a + Math.round(Number(r.amount) * 100), 0);
+    const extra = Number(o.amount_refunded) - already;
+    if (extra <= 0) return new Response("ok");
+    const res = await recordPayment(db, invoiceId, { amount: -extra / 100, method: "card", reference: "Stripe refund", stripeKey: `refund:${o.id}:${o.amount_refunded}`, paymentIntent: intent });
+    return res.error ? new Response("Try again", { status: 500 }) : new Response("ok");
+  }
   // Delayed methods (such as Bacs) complete the session first and confirm the money later.
   if (ev.type !== "checkout.session.completed" && ev.type !== "checkout.session.async_payment_succeeded") return new Response("ok");
   const id = o.client_reference_id as string | undefined;
   if (!id || !/^[0-9a-f-]{36}$/i.test(id) || o.payment_status !== "paid") return new Response("ok");
-  const { data: found, error: findError } = await db.from("invoices").select("*").eq("id", id).maybeSingle();
+  const { data: found, error: findError } = await db.from("invoices").select("id,workspace_id,number,recurring_id").eq("id", id).maybeSingle();
   if (findError) return new Response("Try again", { status: 500 });
   if (!found) return new Response("ok");
-  const paidPence = Number(o.amount_total);
-  if (paidPence !== Math.round(Number(found.amount_gbp) * 100) || o.currency !== "gbp") {
-    await notifyOwner(found.workspace_id, `Check payment for ${found.number}`, `Stripe received an amount that does not match the invoice, so it was not marked paid. Session ${o.id}.`);
+  if (o.currency !== "gbp" || !(Number(o.amount_total) > 0)) {
+    await notifyOwner(found.workspace_id, `Check payment for ${found.number}`, `Stripe reported a payment that is not in pounds, so it was not recorded. Session ${o.id}.`);
     return new Response("ok");
   }
-  const { data: inv, error: updateError } = await db.from("invoices").update({ status: "paid", paid_at: new Date().toISOString(), stripe_session_id: o.id }).eq("id", id).in("status", ["draft", "sent"]).select("*").maybeSingle();
-  if (updateError) return new Response("Try again", { status: 500 });
-  if (!inv) {
-    // A repeat delivery carries the session already recorded; anything else is money for a settled or voided invoice.
-    if (found.status === "void" || (found.status === "paid" && found.stripe_session_id !== o.id)) {
-      await notifyOwner(found.workspace_id, `Unexpected payment for ${found.number}`, `A card payment arrived although the invoice is ${found.status}. Check Stripe and refund if needed. Session ${o.id}.`);
-    }
-    return new Response("ok");
+  const intent = typeof o.payment_intent === "string" ? o.payment_intent : null;
+  const res = await recordPayment(db, found.id, { amount: Number(o.amount_total) / 100, method: "card", stripeKey: o.id, paymentIntent: intent });
+  if (res.error) return new Response("Try again", { status: 500 });
+  if (found.recurring_id && intent) {
+    const card = await paymentIntentCard(intent);
+    if (card) await db.from("recurring_invoices").update({ stripe_customer_id: card.customer, stripe_payment_method_id: card.paymentMethod }).eq("id", found.recurring_id).eq("auto_charge", true).is("stripe_payment_method_id", null);
   }
-  if (found.stripe_session_id && found.stripe_session_id !== o.id) await expireSession(found.stripe_session_id);
-  const { data: c } = await db.from("contacts").select("tags").eq("id", inv.contact_id).single();
-  if (!(c?.tags ?? []).includes("paid")) await db.from("contacts").update({ tags: [...(c?.tags ?? []), "paid"] }).eq("id", inv.contact_id);
-  await db.from("notes").insert({ workspace_id: inv.workspace_id, contact_id: inv.contact_id, body: `Invoice ${inv.number} paid: £${inv.amount_gbp}` });
-  await fireTrigger(inv.workspace_id, inv.contact_id, { type: "tag_added", tag: "paid" });
-  await fireTrigger(inv.workspace_id, inv.contact_id, { type: "invoice_paid" });
-  await sendMetaEvent(inv.workspace_id, inv.contact_id, "Purchase", Number(inv.amount_gbp));
-  await notifyOwner(inv.workspace_id, `Invoice ${inv.number} paid`, `£${inv.amount_gbp} received for ${inv.description}.`);
-  await logActivity(inv.workspace_id, "stripe", "invoice paid", "invoice", inv.id, `£${inv.amount_gbp}`);
   return new Response("ok");
 }
 

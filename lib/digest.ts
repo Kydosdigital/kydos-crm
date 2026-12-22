@@ -17,7 +17,7 @@ export async function buildDigest(wsId: string) {
     db.from("tasks").select("title,due_at,contacts(first_name,last_name,email)").eq("workspace_id", wsId).eq("done", false).lte("due_at", endOfToday.toISOString()).order("due_at").limit(30),
     db.from("call_logs").select("from_number,status,contacts(first_name,last_name,email)").eq("workspace_id", wsId).eq("direction", "in").gte("created_at", since).in("status", ["no-answer", "missed", "busy", "failed"]).limit(20),
     db.from("opportunities").select("value").eq("workspace_id", wsId).eq("status", "open"),
-    db.from("invoices").select("number,amount_gbp,due_date,contacts(first_name,last_name,email)").eq("workspace_id", wsId).eq("kind", "invoice").eq("status", "sent").lt("due_date", new Date().toISOString().slice(0, 10)).limit(20),
+    db.from("invoices").select("number,amount_gbp,amount_paid,due_date,contacts(first_name,last_name,email)").eq("workspace_id", wsId).eq("kind", "invoice").eq("status", "sent").lt("due_date", new Date().toISOString().slice(0, 10)).limit(20),
     db.from("retainers").select("amount_gbp,status,contacts(first_name,last_name,email)").eq("workspace_id", wsId).in("status", ["active", "past_due"]),
     db.from("proposals").select("title,contacts(first_name,last_name,email)").eq("workspace_id", wsId).eq("status", "viewed"),
   ]);
@@ -33,7 +33,7 @@ export async function buildDigest(wsId: string) {
   sec("Tasks due today or overdue", ((tasks.data ?? []) as unknown as { title: string; due_at: string | null; contacts: { first_name: string | null; last_name: string | null; email: string | null } | null }[]).map((t) => `${t.title}${t.contacts ? ` (${nm(t.contacts)})` : ""}${t.due_at && Date.parse(t.due_at) < now - day ? " OVERDUE" : ""}`), "No tasks due.");
   sec("New leads in the last 24 hours", ((leads.data ?? []) as { first_name: string | null; last_name: string | null; email: string | null; source: string | null }[]).slice(0, 10).map((c) => `${nm(c)}${c.source ? ` via ${c.source}` : ""}`), "No new leads.");
   sec("Missed calls", ((calls.data ?? []) as unknown as { from_number: string | null; contacts: { first_name: string | null; last_name: string | null; email: string | null } | null }[]).map((c) => c.contacts ? nm(c.contacts) : c.from_number ?? "Unknown"));
-  sec("Overdue invoices", ((invs.data ?? []) as unknown as { number: string; amount_gbp: number; due_date: string; contacts: { first_name: string | null; last_name: string | null; email: string | null } | null }[]).map((i) => `${i.number} ${gbp(i.amount_gbp)} from ${nm(i.contacts)}, due ${i.due_date}`));
+  sec("Overdue invoices", ((invs.data ?? []) as unknown as { number: string; amount_gbp: number; amount_paid: number; due_date: string; contacts: { first_name: string | null; last_name: string | null; email: string | null } | null }[]).map((i) => `${i.number} ${gbp(Number(i.amount_gbp) - Number(i.amount_paid))} from ${nm(i.contacts)}, due ${i.due_date}`));
   const failing = ((rets.data ?? []) as unknown as { status: string; contacts: { first_name: string | null; last_name: string | null; email: string | null } | null }[]).filter((r) => r.status === "past_due");
   sec("Retainer payments failing", failing.map((r) => nm(r.contacts)));
   sec("Proposals opened, not yet accepted", ((props.data ?? []) as unknown as { title: string; contacts: { first_name: string | null; last_name: string | null; email: string | null } | null }[]).map((p) => `${p.title} (${nm(p.contacts)})`));

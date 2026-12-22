@@ -28,8 +28,14 @@ export function invoiceSubscriptionId(o: { subscription?: unknown; parent?: { su
   return (v as { id?: string } | null | undefined)?.id;
 }
 
-/** Next document number, taken from the last one issued so that deleted rows never cause a repeat. */
-export function nextNumber(kind: "invoice" | "estimate", last: string | null | undefined, offset = 0) {
-  const n = Number(last?.match(/(\d+)$/)?.[1] ?? 0) + 1 + offset;
-  return `${kind === "estimate" ? "EST" : "INV"}-${String(n).padStart(4, "0")}`;
+/** Next document number: one more than the highest already issued with this prefix. */
+export function nextNumber(prefix: string, issued: (string | null | undefined)[], offset = 0) {
+  const n = issued.reduce((max, v) => Math.max(max, Number(v?.match(/(\d+)$/)?.[1] ?? 0)), 0) + 1 + offset;
+  return `${prefix}${String(n).padStart(4, "0")}`;
+}
+
+/** The client's copy of an invoice or estimate. Uses the same signed token as the pay link. */
+export function viewLink(id: string) {
+  const base = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  return `${base}/f/invoice/${id}?t=${payToken("invoice", id)}`;
 }
