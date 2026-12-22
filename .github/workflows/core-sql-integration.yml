@@ -204,3 +204,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0062_atomic_calcom_booking_events.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/atomic_calcom_booking_assert.sql
+      - name: Shared complete engagement-state smart-list predicates
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0063_engagement_smart_lists.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/engagement_smart_list_assert.sql

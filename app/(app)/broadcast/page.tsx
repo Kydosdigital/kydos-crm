@@ -2,7 +2,7 @@ import { currentRole, requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign,testMarketingCampaign,cancelQueuedWhatsAppCampaign } from "../../actions";
-import {whatsappQueueConfigured,whatsappQueueEnabled,listWhatsAppQueue,type WhatsAppQueueSummary} from "@/lib/whatsappCampaignQueue";
+import {whatsappQueueConfigured,whatsappQueueEnabled,listWhatsAppQueue,previewWhatsAppQueueList,type WhatsAppQueueSummary} from "@/lib/whatsappCampaignQueue";
 import { randomUUID } from "crypto";
 import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, previewEmailPilotList, type PilotSummary } from "@/lib/emailCampaignPilot";
 import { Clock, Send, Users } from "lucide-react";
@@ -29,7 +29,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
   let waRows:WhatsAppQueueSummary[]=[],waError=false;
   if(waConfigured){try{waRows=await listWhatsAppQueue(ws.id);}catch{waError=true;}}
   let countError=false;
-  if (list || tag) { try { count = pilot && list ? await previewEmailPilotList(ws.id,list) : (await (await import("@/lib/campaign")).audience(ws.id,{tag,listId:list},channel)).total; } catch { countError=true; } }
+  if (list || tag) { try { count = pilot && list ? await previewEmailPilotList(ws.id,list) : waQueued && list ? await previewWhatsAppQueueList(ws.id,list) : (await (await import("@/lib/campaign")).audience(ws.id,{tag,listId:list},channel)).total; } catch { countError=true; } }
   let pilotRows: PilotSummary[]=[];
   let pilotError=false;
   if (pilotConfigured) { try { pilotRows=await listEmailPilot(ws.id); } catch { pilotError=true; } }
@@ -59,8 +59,8 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               {list ? <input type="hidden" name="list" value={list} /> : <Field label="Tag" className="flex-1"><input name="tag" defaultValue={tag} placeholder="Tag to message" className="input" /></Field>}
               <button className="btn btn-secondary">Check recipients</button>
             </form>
-            {countError && <Alert tone="warning">The audience could not be fully evaluated. Use a tag or a smaller supported smart list. Engagement-state filters are not yet supported for queued email.</Alert>}
-            {count !== null && <p className="alert alert-info mt-4"><Users aria-hidden /><span><b className="font-semibold">{count} contacts</b> {pilot && list ? "match the smart-list filter before consent and address exclusions." : `match basic ${channel} eligibility (opted-out and missing ${channel === "email" ? "emails" : "numbers"} excluded).`} {pilot ? " The queued email pilot snapshots the audience at the due time, up to 10,000 contacts, and records exclusions. Smart-list edits or deletion invalidate the queued audience." : waQueued ? " The durable WhatsApp queue snapshots up to 10,000 recipients at the due time and records exclusions." : ` The legacy limit is ${CAPS[channel]}; larger audiences are blocked, not truncated.`}{channel === "sms" && " SMS costs about 4p per message part."}{channel === "whatsapp" && " WhatsApp marketing templates are charged by Meta per message."}</span></p>}
+            {countError && <Alert tone="warning">The audience could not be fully evaluated. Use a tag or a smaller supported smart list. Check filter validity and the audience size.</Alert>}
+            {count !== null && <p className="alert alert-info mt-4"><Users aria-hidden /><span><b className="font-semibold">{count} contacts</b> {(pilot || waQueued) && list ? "match the smart-list filter before consent and address exclusions." : `match basic ${channel} eligibility (opted-out and missing ${channel === "email" ? "emails" : "numbers"} excluded).`} {pilot ? " The queued email pilot snapshots the audience at the due time, up to 10,000 contacts, and records exclusions. Smart-list edits or deletion invalidate the queued audience." : waQueued ? " The durable WhatsApp queue snapshots up to 10,000 recipients at the due time and records exclusions." : ` The legacy limit is ${CAPS[channel]}; larger audiences are blocked, not truncated.`}{channel === "sms" && " SMS costs about 4p per message part."}{channel === "whatsapp" && " WhatsApp marketing templates are charged by Meta per message."}</span></p>}
           </Card>
           <Card>
             <CardTitle icon={Send} aside={<ChannelIcon channel={channel} label />}>2. Message</CardTitle>

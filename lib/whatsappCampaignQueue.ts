@@ -11,6 +11,12 @@ export async function listWhatsAppQueue(workspace:string):Promise<WhatsAppQueueS
  if(!whatsappQueueConfigured(workspace))return [];
  const {data}=checked(await supabaseAdmin().rpc("list_whatsapp_campaigns",{p_workspace:workspace}));return data??[];
 }
+export async function previewWhatsAppQueueList(workspace:string,listId:string){
+ if(!whatsappQueueEnabled(workspace)||!UUID.test(listId))throw Error("WhatsApp list preview unavailable");
+ const {data}=checked(await supabaseAdmin().rpc("preview_pilot_email_list",{p_workspace:workspace,p_list:listId}));
+ if(!Number.isInteger(data)||data<0||data>10000)throw Error("WhatsApp list preview unavailable");
+ return data as number;
+}
 export async function processWhatsAppQueue(limit=5){
  const workspace=process.env.WHATSAPP_CAMPAIGN_WORKSPACE_ID;
  if(!workspace||!whatsappQueueEnabled(workspace))return {enabled:false,processed:0,quarantined:0};
