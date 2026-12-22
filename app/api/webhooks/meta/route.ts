@@ -101,9 +101,11 @@ export async function POST(req: Request) {
           const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? `[${m.type}]`;
           if (c) {
             const stop=/^\s*(stop|unsubscribe|stopall|quit|end)\s*$/i.test(text);
-            const {data:created,error}=await db.rpc("record_meta_whatsapp_inbound",{p_workspace:ws.id,p_contact:c.id,p_provider_id:m.id,p_received_at:receivedAt,p_body:text,p_stop:stop});
+            const {error}=await db.rpc("record_meta_whatsapp_inbound",{p_workspace:ws.id,p_contact:c.id,p_provider_id:m.id,p_received_at:receivedAt,p_body:text,p_stop:stop});
             if(error) return new Response("Inbound recording unavailable",{status:503});
-            if(created && !stop) await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp",reply_text:text });
+            // Drain even for duplicate receipts; stored events survive retries and worker interruptions.
+            const {error:replyError}=await db.rpc("process_marketing_reply_events",{p_limit:20,p_workspace:ws.id});
+            if(replyError) return new Response("Reply processing unavailable",{status:503});
           }
         }
         for (const s of v.statuses ?? []) {

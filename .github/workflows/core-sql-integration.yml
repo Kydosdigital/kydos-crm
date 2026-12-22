@@ -176,3 +176,7 @@ jobs:
           wait "$first"
           grep -qx allowed /tmp/quota-one.txt
           echo MARKETING_CONCURRENT_QUOTA_PASS
+      - name: Durable WhatsApp reply receipt, retry and isolation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0056_durable_whatsapp_reply_events.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/durable_reply_assert.sql

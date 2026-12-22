@@ -1,3 +1,4 @@
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { processDueRuns } from "@/lib/automation";
 import { syncAllInboxes } from "@/lib/outlook";
 import { agentSweep } from "@/lib/agent";
@@ -13,6 +14,8 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Unauthorized", { status: 401 });
   }
+  const {data:replyEvents,error:replyError}=await supabaseAdmin().rpc("process_marketing_reply_events",{p_limit:50});
+  if(replyError) console.error("Pending reply processing unavailable");
   const processed = await processDueRuns();
   const scheduled = await processScheduledSends();
   const dates = await processDateTriggers();
@@ -21,5 +24,6 @@ export async function GET(req: Request) {
   const reports = await weeklyReportIfDue();
   const digest = await dailyDigestIfDue();
   const agent = await agentSweep(); // no-op until ANTHROPIC_API_KEY is set and a workspace agent_mode is on
-  return Response.json({ processed, scheduled, dates, backup, synced, reports, digest, agent });
+  return Response.json({ replyEvents:replyError ? null : replyEvents, processed, scheduled, dates, backup, synced, reports, digest, agent });
 }
+
