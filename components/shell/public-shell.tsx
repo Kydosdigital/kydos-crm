@@ -11,8 +11,6 @@ export function AuthShell({ children }: { children: ReactNode }) {
   return (
     <div data-theme="light" className="grid min-h-screen bg-canvas text-ink lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
       <aside className="relative hidden overflow-hidden bg-side-bg p-12 text-side-ink lg:flex lg:flex-col lg:justify-between">
-        <div aria-hidden className="pointer-events-none absolute -right-40 -top-40 h-[30rem] w-[30rem] rounded-full bg-[radial-gradient(closest-side,rgba(212,242,90,0.22),transparent)]" />
-        <div aria-hidden className="pointer-events-none absolute -bottom-52 -left-32 h-[34rem] w-[34rem] rounded-full bg-[radial-gradient(closest-side,rgba(40,160,125,0.30),transparent)]" />
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.07] [background-image:linear-gradient(to_right,white_1px,transparent_1px),linear-gradient(to_bottom,white_1px,transparent_1px)] [background-size:48px_48px] [mask-image:radial-gradient(ellipse_at_top_left,black,transparent_70%)]" />
         <div className="relative flex items-center gap-2.5">
           <KydosMark size={32} />
