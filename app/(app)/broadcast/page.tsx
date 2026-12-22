@@ -1,7 +1,8 @@
 import { currentRole, requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign,testMarketingCampaign } from "../../actions";
+import { cancelScheduled, sendBroadcast, cancelQueuedEmailCampaign, transitionMarketingCampaign,releaseMarketingCampaign,testMarketingCampaign,cancelQueuedWhatsAppCampaign } from "../../actions";
+import {whatsappQueueConfigured,whatsappQueueEnabled,listWhatsAppQueue,type WhatsAppQueueSummary} from "@/lib/whatsappCampaignQueue";
 import { randomUUID } from "crypto";
 import { emailPilotConfigured, emailPilotEnabled, listEmailPilot, previewEmailPilotList, type PilotSummary } from "@/lib/emailCampaignPilot";
 import { Clock, Send, Users } from "lucide-react";
@@ -24,6 +25,9 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
   }
   const pilotConfigured=emailPilotConfigured(ws.id);
   const pilot=channel==="email" && emailPilotEnabled(ws.id);
+  const waConfigured=whatsappQueueConfigured(ws.id),waQueued=channel==="whatsapp"&&whatsappQueueEnabled(ws.id);
+  let waRows:WhatsAppQueueSummary[]=[],waError=false;
+  if(waConfigured){try{waRows=await listWhatsAppQueue(ws.id);}catch{waError=true;}}
   let countError=false;
   if (list || tag) { try { count = pilot && list ? await previewEmailPilotList(ws.id,list) : (await (await import("@/lib/campaign")).audience(ws.id,{tag,listId:list},channel)).total; } catch { countError=true; } }
   let pilotRows: PilotSummary[]=[];
@@ -43,6 +47,8 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
       {queued && <Alert tone="success">Campaign queued. No recipient is marked sent until a provider receipt is recorded.</Alert>}
       {done && <Alert tone={done===of?"success":"warning"}>Provider accepted {done}{of ? ` of ${of}` : ""} contacts. {done!==of && "Review failed or uncertain outcomes before sending again."}</Alert>}
       {pilotConfigured && !emailPilotEnabled(ws.id) && <Alert tone="warning">Email dispatch is paused for this workspace. You can still cancel queued campaigns.</Alert>}
+      {waConfigured&&!whatsappQueueEnabled(ws.id)&&<Alert tone="warning">WhatsApp campaign dispatch is paused.</Alert>}
+      {waError&&<Alert tone="danger">WhatsApp queue status unavailable.</Alert>}
       {pilotError && <Alert tone="danger">Campaign queue status unavailable. Check before submitting a replacement.</Alert>}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] items-start gap-6">
         <div className="flex flex-col gap-4">
@@ -54,7 +60,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               <button className="btn btn-secondary">Check recipients</button>
             </form>
             {countError && <Alert tone="warning">The audience could not be fully evaluated. Use a tag or a smaller supported smart list. Engagement-state filters are not yet supported for queued email.</Alert>}
-            {count !== null && <p className="alert alert-info mt-4"><Users aria-hidden /><span><b className="font-semibold">{count} contacts</b> {pilot && list ? "match the smart-list filter before consent and address exclusions." : `match basic ${channel} eligibility (opted-out and missing ${channel === "email" ? "emails" : "numbers"} excluded).`} {pilot ? " The queued email pilot snapshots the audience at the due time, up to 10,000 contacts, and records exclusions. Smart-list edits or deletion invalidate the queued audience." : ` The legacy limit is ${CAPS[channel]}; larger audiences are blocked, not truncated.`}{channel === "sms" && " SMS costs about 4p per message part."}{channel === "whatsapp" && " WhatsApp marketing templates are charged by Meta per message."}</span></p>}
+            {count !== null && <p className="alert alert-info mt-4"><Users aria-hidden /><span><b className="font-semibold">{count} contacts</b> {pilot && list ? "match the smart-list filter before consent and address exclusions." : `match basic ${channel} eligibility (opted-out and missing ${channel === "email" ? "emails" : "numbers"} excluded).`} {pilot ? " The queued email pilot snapshots the audience at the due time, up to 10,000 contacts, and records exclusions. Smart-list edits or deletion invalidate the queued audience." : waQueued ? " The durable WhatsApp queue snapshots up to 10,000 recipients at the due time and records exclusions." : ` The legacy limit is ${CAPS[channel]}; larger audiences are blocked, not truncated.`}{channel === "sms" && " SMS costs about 4p per message part."}{channel === "whatsapp" && " WhatsApp marketing templates are charged by Meta per message."}</span></p>}
           </Card>
           <Card>
             <CardTitle icon={Send} aside={<ChannelIcon channel={channel} label />}>2. Message</CardTitle>
@@ -88,7 +94,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
             </details>}
             {admin&&d.status==="draft"&&<form action={transitionMarketingCampaign} className="mt-3 flex gap-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="approve" className="btn btn-secondary btn-sm">Approve draft</button><button name="action" value="cancel" className="btn btn-danger btn-sm">Cancel draft</button></form>}
             {admin&&d.status==="approved"&&<><form action={releaseMarketingCampaign} className="mt-3 flex flex-col gap-2"><input type="hidden" name="id" value={d.id}/><label className="check-row"><input name="release_confirm" type="checkbox" required className="checkbox"/>I authorise real marketing dispatch for this approved audience.</label><button className="btn btn-primary btn-sm">Release to queue</button></form><form action={transitionMarketingCampaign} className="mt-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="withdraw" className="btn btn-secondary btn-sm">Withdraw approval</button></form></>}
-            {d.status==="released"&&<p className="text-xs text-muted mt-2">Released to {d.delivery_kind==="pilot"?"durable email queue":"bounded scheduled dispatch"}. See delivery status below.</p>}
+            {d.status==="released"&&<p className="text-xs text-muted mt-2">Released to {d.delivery_kind==="pilot"?"durable email queue":d.delivery_kind==="whatsapp_queue"?"durable WhatsApp queue":"bounded scheduled dispatch"}. See delivery status below.</p>}
           </div>)}
         </Section>
         {pilotConfigured && <Section title="Queued email campaigns">
@@ -100,6 +106,10 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
             {q.dispatch_error && <p className="mt-2 text-xs text-danger">{q.dispatch_error}</p>}
             {(q.batch_status==="draft" || (q.batch_status==="prepared" && (q.queued>0 || q.sending>0))) && <form action={cancelQueuedEmailCampaign} className="mt-2"><input type="hidden" name="id" value={q.id}/><button className="btn btn-danger btn-sm">Cancel remaining recipients</button></form>}
           </div>; })}
+        </Section>}
+        {waConfigured&&<Section title="Queued WhatsApp campaigns">
+          {waRows.length===0&&<div className="well px-4 py-5 text-sm text-muted">No queued WhatsApp campaigns.</div>}
+          {waRows.map(q=><div key={q.id} className="card p-4 text-sm"><div className="flex justify-between gap-2"><b>{q.subject}</b><StatusBadge status={q.batch_status==="prepared"?(q.queued||q.sending?"sending":q.failed||q.unknown?"failed":"complete"):q.batch_status}/></div><p className="text-xs text-muted">{new Date(q.due_at).toLocaleString("en-GB",{timeZone:"Europe/London"})}</p><p className="text-xs mt-2">Queued {q.queued} · In progress {q.sending} · Accepted {q.sent} · Excluded {q.excluded} · Failed {q.failed} · Unknown {q.unknown}</p>{q.last_error&&<p className="text-xs text-danger">{q.last_error}</p>}{admin&&(q.batch_status==="pending"||(q.batch_status==="prepared"&&(q.queued>0||q.sending>0)))&&<form action={cancelQueuedWhatsAppCampaign} className="mt-2"><input type="hidden" name="id" value={q.id}/><button className="btn btn-danger btn-sm">Cancel remaining recipients</button></form>}</div>)}
         </Section>}
         <Section title="Scheduled and recent sends">
           {(queue ?? []).length === 0 && <div className="well px-4 py-8 text-center text-[13px] text-muted">Nothing sent or scheduled yet.</div>}

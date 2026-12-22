@@ -509,13 +509,17 @@ export async function releaseMarketingCampaign(fd:FormData){
  if(error||!d||!["approved","released"].includes(d.status))redirect("/broadcast?error=Approve%20the%20draft%20first");
  const pilot=await import("@/lib/emailCampaignPilot");
  if(d.channel==="email"&&pilot.emailPilotConfigured(ws.id)&&!pilot.emailPilotEnabled(ws.id))redirect("/broadcast?error=Email%20dispatch%20is%20paused");
- const delivery=d.channel==="email"&&pilot.emailPilotEnabled(ws.id)?"pilot":"legacy";
+ const wa=await import("@/lib/whatsappCampaignQueue");
+ if(d.channel==="whatsapp"&&wa.whatsappQueueConfigured(ws.id)&&!wa.whatsappQueueEnabled(ws.id))redirect("/broadcast?error=WhatsApp%20dispatch%20is%20paused");
+ const delivery=d.channel==="email"&&pilot.emailPilotEnabled(ws.id)?"pilot":d.channel==="whatsapp"&&wa.whatsappQueueEnabled(ws.id)?"whatsapp_queue":"legacy";
  if(d.status!=="released"&&delivery==="legacy"){
   const {audience,CAP}=await import("@/lib/campaign");const channel=d.channel as "email"|"sms"|"whatsapp";
   let total:number;try{total=(await audience(ws.id,{tag:d.source_tag,listId:d.list_id},channel)).total;}catch{redirect("/broadcast?error=Audience%20could%20not%20be%20verified");}
   if(total<1||total>CAP[channel])redirect("/broadcast?error=Audience%20is%20empty%20or%20exceeds%20the%20current%20safe%20limit");
  }
- const {data:released,error:releaseError}=await admin.rpc("release_marketing_campaign_draft",{p_workspace:ws.id,p_draft:id,p_actor:user.user.id,p_delivery:delivery});
+ const {data:released,error:releaseError}=delivery==="whatsapp_queue"
+ ?await admin.rpc("release_whatsapp_campaign",{p_workspace:ws.id,p_draft:id,p_actor:user.user.id})
+ :await admin.rpc("release_marketing_campaign_draft",{p_workspace:ws.id,p_draft:id,p_actor:user.user.id,p_delivery:delivery});
  if(releaseError||!released)redirect("/broadcast?error=Campaign%20release%20failed%20or%20the%20audience%20changed");
  redirect("/broadcast?queued=1");
 }
@@ -526,6 +530,12 @@ export async function cancelQueuedEmailCampaign(fd: FormData) {
   try { await cancelEmailPilot(ws.id,String(fd.get("id") ?? "")); }
   catch { redirect("/broadcast?error=Campaign could not be cancelled"); }
   revalidatePath("/broadcast");
+}
+
+export async function cancelQueuedWhatsAppCampaign(fd:FormData){
+ const {ws}=await requireAdmin();const {data,error}=await supabaseAdmin().rpc("cancel_whatsapp_campaign",{p_workspace:ws.id,p_batch:String(fd.get("id")??"")});
+ if(error||data!==true)redirect("/broadcast?error=WhatsApp%20campaign%20could%20not%20be%20cancelled");
+ revalidatePath("/broadcast");
 }
 
 /** A protected test contact only; no audience lookup, campaign release or automatic retry. */

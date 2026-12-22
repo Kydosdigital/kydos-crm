@@ -23,6 +23,7 @@ export async function processScheduledSends() {
       if(d.list_id){const {data:l,error:listError}=await db.from("smart_lists").select("filter").eq("workspace_id",ws.id).eq("id",d.list_id).maybeSingle();if(listError||!l||JSON.stringify(l.filter)!==JSON.stringify(d.list_filter))throw new Error("Approved audience changed");}
       const ch=(s.channel ?? "email") as Channel;
       const {emailPilotConfigured}=await import("./emailCampaignPilot");
+      if(ch==="whatsapp"&&(await import("./whatsappCampaignQueue")).whatsappQueueConfigured(ws.id))throw new Error("Legacy WhatsApp schedule requires review and recreation in the durable queue.");
       if (ch==="email" && emailPilotConfigured(ws.id)) {
         throw new Error("Legacy email schedule requires review and recreation in the queue pilot.");
       }

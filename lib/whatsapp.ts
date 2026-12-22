@@ -40,7 +40,7 @@ async function send(ws: Ws, c: C, base: Record<string,unknown>, payload: Record<
     if(typeof id!=="string"||!id) throw new Error("Provider acknowledgement uncertain; do not automatically retry");
     const {error:receiptError}=await db.from("messages").update({status:"sent",provider_id:id}).eq("workspace_id",ws.id).eq("id",record);
     if(receiptError) throw new Error("Provider accepted but receipt could not be saved; do not automatically retry");
-    return {ok:true as const};
+    return {ok:true as const,providerId:id};
   } catch(e){
     if(record) await db.from("messages").update({status:"failed",error:String(e)}).eq("workspace_id",ws.id).eq("id",record);
     return {ok:false as const,error:String(e)};
