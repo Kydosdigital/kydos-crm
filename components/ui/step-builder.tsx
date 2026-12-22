@@ -10,7 +10,7 @@ const SPEC: Record<string, Spec> = {
   send_email: { label: "Send email", group: "Messages", fields: [{ label: "Subject" }, { label: "Body", area: true, placeholder: "Hi {{first_name}}," }] },
   send_email_template: { label: "Send saved email template", group: "Messages", fields: [{label:"Exact saved template name",placeholder:"Welcome email"}] },
   send_sms: { label: "Send SMS", group: "Messages", fields: [{ label: "Message", area: true, placeholder: "Hi {{first_name}}, ..." }] },
-  send_whatsapp: { label: "Send WhatsApp template", group: "Messages", fields: [{ label: "Template name" }, { label: "Variables, separated by |", placeholder: "{{first_name}}" }] },
+  send_whatsapp: { label: "Send WhatsApp template", group: "Messages", fields: [{ label: "Template name@language", placeholder: "welcome@en_GB" }, { label: "Variables, separated by |", placeholder: "{{first_name}}" }] },
   notify: { label: "Notify me by email", group: "Messages", fields: [{ label: "Subject" }, { label: "Body", area: true }] },
   webhook: { label: "Call a webhook", group: "Messages", fields: [{ label: "URL", placeholder: "https://" }] },
   wait: { label: "Wait", group: "Timing", fields: [{ label: "Hours", narrow: true, placeholder: "48" }] },

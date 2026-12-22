@@ -125,3 +125,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0047_marketing_personalisation_and_import.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/marketing_import_assert.sql
+      - name: Verified WhatsApp inbound deduplication and opt-out
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0048_whatsapp_session_safety.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/whatsapp_session_assert.sql

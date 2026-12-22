@@ -4,6 +4,7 @@ import { toE164 } from "@/lib/messaging";
 import { fireTrigger } from "@/lib/automation";
 import { notifyOwner } from "@/lib/notify";
 import { sendMetaEvent } from "@/lib/capi";
+import { metaInboundTime } from "@/lib/whatsappPolicy";
 import { receiveSocialDM } from "@/lib/social";
 
 // Meta app -> Webhooks. Callback URL: <app>/api/webhooks/meta, verify token = META_VERIFY_TOKEN.
@@ -87,7 +88,10 @@ export async function POST(req: Request) {
       }
       if (ch.field === "messages") {
         const v = ch.value ?? {};
+        if (!process.env.WHATSAPP_PHONE_NUMBER_ID || String(v.metadata?.phone_number_id ?? "") !== process.env.WHATSAPP_PHONE_NUMBER_ID) continue;
         for (const m of v.messages ?? []) {
+          const receivedAt=metaInboundTime(m.timestamp);
+          if (!receivedAt || typeof m.id!=="string" || !m.id || !/^\d{7,15}$/.test(String(m.from))) continue;
           const phone = toE164("+" + String(m.from));
           let { data: c } = await db.from("contacts").select("id,sms_opt_out").eq("workspace_id", ws.id).eq("phone", phone!).maybeSingle();
           if (!c && phone) {
@@ -96,18 +100,19 @@ export async function POST(req: Request) {
           }
           const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? `[${m.type}]`;
           if (c) {
-            await db.from("messages").insert({ workspace_id: ws.id, contact_id: c.id, channel: "whatsapp", direction: "in", body: text, status: "received", provider_id: m.id });
-            if (/^\s*(stop|unsubscribe|stopall|quit|end)\s*$/i.test(text)) await db.from("contacts").update({ whatsapp_opt_out: true }).eq("workspace_id",ws.id).eq("id", c.id);
-            else await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp",reply_text:text });
+            const stop=/^\s*(stop|unsubscribe|stopall|quit|end)\s*$/i.test(text);
+            const {data:created,error}=await db.rpc("record_meta_whatsapp_inbound",{p_workspace:ws.id,p_contact:c.id,p_provider_id:m.id,p_received_at:receivedAt,p_body:text,p_stop:stop});
+            if(error) return new Response("Inbound recording unavailable",{status:503});
+            if(created && !stop) await fireTrigger(ws.id, c.id, { type: "reply_received" }, { channel: "whatsapp",reply_text:text });
           }
         }
         for (const s of v.statuses ?? []) {
           const map: Record<string, string> = { delivered: "delivered", read: "delivered", failed: "failed", sent: "sent" };
           if (s.status === "delivered" || s.status === "read") {
-            const { data: wm } = await db.from("messages").select("id,contact_id").eq("provider_id", s.id).maybeSingle();
+            const { data: wm } = await db.from("messages").select("id,contact_id").eq("workspace_id",ws.id).eq("channel","whatsapp").eq("direction","out").eq("provider_id", s.id).maybeSingle();
             if (wm) await db.from("message_events").insert({ workspace_id: ws.id, message_id: wm.id, contact_id: wm.contact_id, type: s.status });
           }
-          if (map[s.status]) await db.from("messages").update({ status: map[s.status], ...(s.status === "failed" ? { error: s.errors?.[0]?.title } : {}) }).eq("provider_id", s.id);
+          if (map[s.status]) await db.from("messages").update({ status: map[s.status], ...(s.status === "failed" ? { error: s.errors?.[0]?.title } : {}) }).eq("workspace_id",ws.id).eq("channel","whatsapp").eq("direction","out").eq("provider_id", s.id);
         }
       }
     }

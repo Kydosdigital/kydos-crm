@@ -6,7 +6,7 @@ const GROUPS: [string, [string, string][]][] = [
     ["send_email: Subject | Body", "Branded email"],
     ["send_email_template: Saved template name", "Use a saved reusable email (exact unique name)"],
     ["send_sms: Body", "Text message"],
-    ["send_whatsapp: template_name | first_name tag | other variables", "Approved Meta template"],
+    ["send_whatsapp: template_name@en_GB | first_name tag | other variables", "Approved Meta template"],
     ["notify: Subject | Body", "Emails you"],
     ["webhook: https://url", "Signed POST"],
   ]],

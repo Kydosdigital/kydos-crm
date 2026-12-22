@@ -1092,7 +1092,8 @@ export async function setLostReason(fd: FormData) {
 
 // ───────── WhatsApp templates ─────────
 export async function submitWaTemplate(fd: FormData) {
-  await requireAdmin();
+  const {ws}=await requireAdmin();
+  if(ws.slug!==(process.env.MCP_WORKSPACE_SLUG??"kydos-digital")) redirect("/whatsapp?error=WhatsApp%20is%20not%20assigned%20to%20this%20workspace");
   const { createWaTemplate } = await import("@/lib/whatsappTemplates");
   const name = String(fd.get("name") ?? "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   const body = String(fd.get("body") ?? "").trim();
@@ -1100,14 +1101,17 @@ export async function submitWaTemplate(fd: FormData) {
   const vars = new Set(body.match(/\{\{\d+\}\}/g) ?? []).size;
   const examples = String(fd.get("examples") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (vars > examples.length) redirect("/whatsapp?error=" + encodeURIComponent(`Give ${vars} example value${vars === 1 ? "" : "s"}, comma separated. Meta needs them to review the template.`));
-  const r = await createWaTemplate({ name, category: fd.get("category") === "MARKETING" ? "MARKETING" : "UTILITY", language: String(fd.get("language") || "en_GB"), body, footer: s(fd, "footer") ?? undefined, examples });
+  const quickReplies=String(fd.get("quick_replies")??"").split("\n").map(x=>x.trim()).filter(Boolean);
+  if(quickReplies.length>3||quickReplies.some(x=>x.length>25)||new Set(quickReplies.map(x=>x.toLowerCase())).size!==quickReplies.length) redirect("/whatsapp?error=Use%20up%20to%20three%20unique%20quick%20replies%20up%20to%2025%20characters");
+  const r = await createWaTemplate({ name, category: fd.get("category") === "MARKETING" ? "MARKETING" : "UTILITY", language: String(fd.get("language") || "en_GB"), body, footer: s(fd, "footer") ?? undefined, examples,quickReplies });
   if (!r.ok) redirect("/whatsapp?error=" + encodeURIComponent(r.error));
   revalidatePath("/whatsapp");
   redirect("/whatsapp?msg=" + encodeURIComponent("Submitted to Meta. Approval usually takes minutes to a day."));
 }
 
 export async function removeWaTemplate(fd: FormData) {
-  await requireAdmin();
+  const {ws}=await requireAdmin();
+  if(ws.slug!==(process.env.MCP_WORKSPACE_SLUG??"kydos-digital")) redirect("/whatsapp?error=WhatsApp%20is%20not%20assigned%20to%20this%20workspace");
   const { deleteWaTemplate } = await import("@/lib/whatsappTemplates");
   const r = await deleteWaTemplate(String(fd.get("name")));
   if (!r.ok) redirect("/whatsapp?error=" + encodeURIComponent(r.error));
