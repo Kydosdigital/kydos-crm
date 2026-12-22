@@ -68,11 +68,14 @@ test("CSV import only counts rows that were actually saved", () => {
   assert.match(read("app/(app)/contacts/import/page.tsx"), /could not be saved/);
 });
 
-test("the unsubscribe page only confirms an opt-out that was stored", () => {
-  const page = read("app/u/[contact]/page.tsx");
-  assert.match(page, /const \{ error \} = await supabaseAdmin\(\)\.from\("contacts"\)\.update\(\{ email_opt_out: true \}\)/);
-  assert.match(page, /saved = !error/);
-  assert.match(page, /ok && !saved \?/);
+test("the unsubscribe page is read-only and the POST only confirms a stored opt-out", () => {
+ const page=read("app/u/[contact]/page.tsx");
+ const route=read("app/api/unsubscribe/[contact]/route.ts");
+ assert.doesNotMatch(page,/supabaseAdmin|\.update\(|\.rpc\(/);
+ assert.match(route,/rpc\("unsubscribe_marketing_contact"/);
+ assert.match(route,/if\(error\)return new Response/);
+ assert.match(route,/if\(data!==true\)return new Response/);
+ assert.ok(route.indexOf("if(data!==true)")<route.indexOf("You have been unsubscribed"));
 });
 
 test("Outlook sends honour email opt-out like the Resend path", () => {
