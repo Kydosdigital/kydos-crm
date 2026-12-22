@@ -4,11 +4,15 @@ import { createWorkspace, updateSettings } from "../../actions";
 import { Building2, Mail, Palette, PhoneCall, Plug, Plus, Send } from "lucide-react";
 import { Alert, Card, CardTitle, Field, Page, PageHeader, Section } from "@/components/ui";
 import { CodeBlock } from "@/components/ui/copy-button";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { syncOutlookNow } from "./outlook-actions";
 
-export default async function Settings({ searchParams }: { searchParams: Promise<{ error?: string; connected?: string }> }) {
-  const { error, connected } = await searchParams;
+export default async function Settings({ searchParams }: { searchParams: Promise<{ error?: string; connected?: string; outlook?: string; imported?: string }> }) {
+  const { error, connected, outlook, imported } = await searchParams;
   const { active } = await getWorkspaces();
   if (active) { const role = await currentRole(active.id); if (role !== "owner" && role !== "admin") redirect("/contacts?error=" + encodeURIComponent("That needs an admin. Ask the account owner.")); }
+  const mailbox = active ? await supabaseAdmin().from("mail_connections").select("account_email")
+    .eq("workspace_id", active.id).maybeSingle() : null;
   const url = process.env.NEXT_PUBLIC_APP_URL ?? "https://YOUR-APP";
 
   const sections = [["business", "Business"], ["messaging", "Messaging"], ["calls", "Calls"], ["branding", "Branding and email"], ["preview", "Email preview"], ["outlook", "Outlook mailbox"], ["tools", "Connect your tools"], ["snippet", "Website form snippet"], ["new", "Add a business"]];
@@ -81,7 +85,20 @@ export default async function Settings({ searchParams }: { searchParams: Promise
 
               <Section id="outlook" title="Outlook mailbox" description="Connect your Outlook mailbox so replies appear in the inbox and one-to-one emails send from your own address.">
                 {connected === "outlook" && <Alert tone="success">Outlook connected.</Alert>}
-                <a href="/api/auth/microsoft/start" className="btn btn-secondary"><Mail aria-hidden />Connect Outlook</a>
+                {outlook === "synced" && /^\d+$/.test(imported ?? "") && <Alert tone="success">{imported} Outlook messages imported.</Alert>}
+                {outlook === "workspace-changed" && <Alert tone="warning">The active workspace changed. Open Settings for the workspace you want to sync.</Alert>}
+                {outlook === "missing" && <Alert tone="warning">Connect an Outlook mailbox before syncing.</Alert>}
+                {outlook === "sync-error" && <Alert tone="warning">Outlook sync did not finish. Check the connection or try again to resume.</Alert>}
+                {mailbox?.error && <Alert tone="warning">Outlook mailbox status is unavailable.</Alert>}
+                {mailbox?.data && <p className="mb-3 text-sm text-muted">Connected as {mailbox.data.account_email}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <a href="/api/auth/microsoft/start" className="btn btn-secondary"><Mail aria-hidden />{mailbox?.data ? "Reconnect Outlook" : "Connect Outlook"}</a>
+                  {mailbox?.data && (
+                    <form action={syncOutlookNow.bind(null, active.id)}>
+                      <button className="btn btn-secondary">Sync Outlook now</button>
+                    </form>
+                  )}
+                </div>
               </Section>
 
               <Section id="tools" title="Connect your tools" description="Point each service at these addresses.">
