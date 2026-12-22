@@ -224,3 +224,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0067_pause_durable_campaigns.sql
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_pause_assert.sql
+      - name: Finite recurring campaign approval, release and cancellation
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/0068_recurring_campaign_series.sql
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/campaign_series_assert.sql

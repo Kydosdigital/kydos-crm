@@ -497,6 +497,8 @@ export async function transitionMarketingCampaign(fd:FormData){
  const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
  if(userError||!user.user)redirect("/broadcast?error=Sign%20in%20again");
  const id=String(fd.get("id")??""),action=String(fd.get("action")??"");
+ const {data:seriesMember,error:seriesError}=await supabaseAdmin().from("marketing_campaign_drafts").select("series_id").eq("workspace_id",ws.id).eq("id",id).maybeSingle();
+ if(seriesError||seriesMember?.series_id)redirect("/broadcast?error=Manage%20this%20occurrence%20through%20its%20series");
  const {data,error}=await supabaseAdmin().rpc("transition_marketing_campaign_draft",{p_workspace:ws.id,p_draft:id,p_actor:user.user.id,p_action:action});
  if(error||data!==true)redirect("/broadcast?error=Campaign%20status%20could%20not%20be%20changed%20or%20the%20audience%20changed");
  redirect("/broadcast");
@@ -505,8 +507,8 @@ export async function releaseMarketingCampaign(fd:FormData){
  const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
  if(userError||!user.user||fd.get("release_confirm")!=="on")redirect("/broadcast?error=Explicit%20release%20confirmation%20required");
  const id=String(fd.get("id")??"");const admin=supabaseAdmin();
- const {data:d,error}=await admin.from("marketing_campaign_drafts").select("channel,source_tag,list_id,status").eq("workspace_id",ws.id).eq("id",id).maybeSingle();
- if(error||!d||!["approved","released"].includes(d.status))redirect("/broadcast?error=Approve%20the%20draft%20first");
+ const {data:d,error}=await admin.from("marketing_campaign_drafts").select("channel,source_tag,list_id,status,series_id").eq("workspace_id",ws.id).eq("id",id).maybeSingle();
+ if(error||!d||d.series_id||!["approved","released"].includes(d.status))redirect("/broadcast?error=Approve%20the%20draft%20first");
  const pilot=await import("@/lib/emailCampaignPilot");
  if(d.channel==="email"&&pilot.emailPilotConfigured(ws.id)&&!pilot.emailPilotEnabled(ws.id))redirect("/broadcast?error=Email%20dispatch%20is%20paused");
  const wa=await import("@/lib/whatsappCampaignQueue");
@@ -1203,5 +1205,29 @@ export async function setCampaignPaused(fd:FormData){
  if(userError||!user.user||!["email","whatsapp"].includes(channel)||!["pause","resume"].includes(action)||!/^([a-f0-9]{8}-){1}[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))redirect("/broadcast?error=Invalid%20campaign%20control");
  const {data,error}=await supabaseAdmin().rpc("set_durable_campaign_pause",{p_workspace:ws.id,p_batch:id,p_channel:channel,p_paused:action==="pause",p_actor:user.user.id});
  if(error||data!==true)redirect("/broadcast?error=Campaign%20is%20not%20available%20for%20this%20action");
+ redirect("/broadcast");
+}
+
+export async function createCampaignSeries(fd:FormData){
+ const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();
+ const first=String(fd.get("first")??""),count=Number(fd.get("count")),cadence=String(fd.get("cadence")??"");
+ if(userError||!user.user||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(first)||!Number.isInteger(count)||count<2||count>12||!["weekly","fortnightly","monthly"].includes(cadence))redirect("/broadcast?error=Choose%20a%20valid%20recurrence");
+ const {data,error}=await supabaseAdmin().rpc("create_marketing_campaign_series",{p_workspace:ws.id,p_key:String(fd.get("key")??""),p_source:String(fd.get("source")??""),p_actor:user.user.id,p_cadence:cadence,p_first:first,p_count:count});
+ if(error||!data)redirect("/broadcast?error=Series%20could%20not%20be%20created%20check%20dates%20and%20audience");
+ redirect("/broadcast?draft_saved=1");
+}
+export async function controlCampaignSeries(fd:FormData){
+ const {ws}=await requireAdmin();const {data:user,error:userError}=await (await supabaseServer()).auth.getUser();const id=String(fd.get("id")??""),action=String(fd.get("action")??"");
+ if(userError||!user.user||!["approve","release","cancel","cancel_remaining"].includes(action))redirect("/broadcast?error=Invalid%20series%20action");
+ const db=supabaseAdmin();
+ if(action==="release"){
+  if(fd.get("release_confirm")!=="on")redirect("/broadcast?error=Explicit%20series%20release%20confirmation%20required");
+  const {data:d,error}=await db.from("marketing_campaign_series").select("channel,status").eq("workspace_id",ws.id).eq("id",id).maybeSingle();
+  if(error||!d||!["approved","released"].includes(d.status))redirect("/broadcast?error=Approve%20the%20series%20first");
+  const enabled=d.channel==="email"?(await import("@/lib/emailCampaignPilot")).emailPilotEnabled(ws.id):(await import("@/lib/whatsappCampaignQueue")).whatsappQueueEnabled(ws.id);
+  if(!enabled)redirect("/broadcast?error=Durable%20queue%20must%20be%20enabled%20for%20this%20workspace");
+ }
+ const result=action==="cancel_remaining"?await db.rpc("cancel_campaign_series_remaining",{p_workspace:ws.id,p_series:id,p_actor:user.user.id}):await db.rpc("transition_campaign_series",{p_workspace:ws.id,p_series:id,p_actor:user.user.id,p_action:action});
+ if(result.error||(action==="cancel_remaining"?typeof result.data!=="number":result.data!==true))redirect("/broadcast?error=Series%20action%20failed%20or%20schedule%20changed");
  redirect("/broadcast");
 }

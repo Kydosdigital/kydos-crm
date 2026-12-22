@@ -1,3 +1,4 @@
+import RecurringCampaigns from "./recurring-campaigns";
 import { currentRole, requireStaff } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -82,6 +83,7 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
           </Card>
         </div>
         <div className="flex flex-col gap-4">
+        {admin&&<RecurringCampaigns workspace={ws.id} sources={(drafts??[]).filter(d=>!d.series_id&&d.status!=="cancelled"&&["email","whatsapp"].includes(d.channel))}/>}
         <Section title="Campaign drafts and approvals">
           {(drafts??[]).length===0&&<div className="well px-4 py-5 text-sm text-muted">No campaign drafts.</div>}
           {(drafts??[]).map(d=><div key={d.id} className="card p-4 text-sm">
@@ -92,8 +94,9 @@ export default async function Broadcast({ searchParams }: { searchParams: Promis
               {!(testContacts?.data??[]).some(c=>d.channel==="email"?c.email:c.phone)?<p className="text-xs text-muted mt-2">Mark your own contact as a test identity in its marketing protection settings first.</p>:<form action={testMarketingCampaign} className="grid gap-2 mt-2"><input type="hidden" name="id" value={d.id}/><input type="hidden" name="test_key" value={randomUUID()}/><Field label="Test recipient"><select name="test_contact" required className="select"><option value="">Choose your test contact</option>{(testContacts?.data??[]).filter(c=>d.channel==="email"?c.email:c.phone).map(c=><option key={c.id} value={c.id}>{[c.first_name,c.last_name].filter(Boolean).join(" ")} · {d.channel==="email"?c.email:c.phone}</option>)}</select></Field><label className="check-row"><input type="checkbox" name="test_confirm" required className="checkbox"/>Send one real test message to this identity only.</label><button className="btn btn-secondary btn-sm">Send test</button></form>}
               {(testHistory?.data??[]).filter(t=>t.draft_id===d.id).slice(0,3).map(t=><p key={t.id} className="text-xs text-muted mt-2">{new Date(t.created_at).toLocaleString("en-GB",{timeZone:"Europe/London"})} · {t.status==="claimed"?"Outcome unconfirmed":t.status==="accepted"?"Provider accepted":"Not confirmed; review before retrying"}</p>)}
             </details>}
-            {admin&&d.status==="draft"&&<form action={transitionMarketingCampaign} className="mt-3 flex gap-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="approve" className="btn btn-secondary btn-sm">Approve draft</button><button name="action" value="cancel" className="btn btn-danger btn-sm">Cancel draft</button></form>}
-            {admin&&d.status==="approved"&&<><form action={releaseMarketingCampaign} className="mt-3 flex flex-col gap-2"><input type="hidden" name="id" value={d.id}/><label className="check-row"><input name="release_confirm" type="checkbox" required className="checkbox"/>I authorise real marketing dispatch for this approved audience.</label><button className="btn btn-primary btn-sm">Release to queue</button></form><form action={transitionMarketingCampaign} className="mt-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="withdraw" className="btn btn-secondary btn-sm">Withdraw approval</button></form></>}
+            {admin&&!d.series_id&&d.status==="draft"&&<form action={transitionMarketingCampaign} className="mt-3 flex gap-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="approve" className="btn btn-secondary btn-sm">Approve draft</button><button name="action" value="cancel" className="btn btn-danger btn-sm">Cancel draft</button></form>}
+            {admin&&!d.series_id&&d.status==="approved"&&<><form action={releaseMarketingCampaign} className="mt-3 flex flex-col gap-2"><input type="hidden" name="id" value={d.id}/><label className="check-row"><input name="release_confirm" type="checkbox" required className="checkbox"/>I authorise real marketing dispatch for this approved audience.</label><button className="btn btn-primary btn-sm">Release to queue</button></form><form action={transitionMarketingCampaign} className="mt-2"><input type="hidden" name="id" value={d.id}/><button name="action" value="withdraw" className="btn btn-secondary btn-sm">Withdraw approval</button></form></>}
+            {d.series_id&&<p className="text-xs text-muted">Series occurrence {d.series_position}. Manage approvals in the recurring campaign panel.</p>}
             {d.status==="released"&&<p className="text-xs text-muted mt-2">Released to {d.delivery_kind==="pilot"?"durable email queue":d.delivery_kind==="whatsapp_queue"?"durable WhatsApp queue":"bounded scheduled dispatch"}. See delivery status below.</p>}
           </div>)}
         </Section>
