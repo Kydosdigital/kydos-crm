@@ -169,7 +169,7 @@ async function evalCond(raw: string, run: Run, contact: any): Promise<boolean> {
   const rest = restParts.join(":").trim();
   const since = run.started_at;
   if (kind === "replied") {
-    const { count } = checked(await db.from("messages").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("direction", "in").gte("created_at", since));
+    const { count } = checked(await db.from("messages").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("direction", "in").eq("automatic_reply",false).gte("created_at", since));
     r = (count ?? 0) > 0;
   } else if (kind === "opened" || kind === "clicked") {
     const { count } = checked(await db.from("message_events").select("id", { count: "exact", head: true }).eq("workspace_id", run.workspace_id).eq("contact_id", contact.id).eq("type", kind === "opened" ? "opened" : "clicked").eq("machine", false).gte("created_at", since));
@@ -418,6 +418,7 @@ async function advance(run: Run) {
         .eq("workspace_id", run.workspace_id)
         .eq("contact_id", contact.id)
         .eq("direction", "in")
+        .eq("automatic_reply",false)
         .gte("created_at", run.started_at));
       if ((count ?? 0) > 0) stop = true;
       break;

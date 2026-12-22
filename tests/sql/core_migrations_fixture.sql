@@ -38,7 +38,7 @@ alter table public.workspaces add column agent_mode text not null default 'off';
 create table public.agent_drafts(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id),channel text not null,subject text,body text not null,status text not null default 'pending' check(status in ('pending','approved','rejected','sent','failed')),source text not null default 'manual',state text,error text,decided_at timestamptz);
 
 create table public.automation_steps(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),automation_id uuid not null references automations(id),position int not null,type text not null,config jsonb not null default '{}');
-create table public.messages(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id),channel text,direction text,body text,status text,provider_id text);
+create table public.messages(id uuid primary key default gen_random_uuid(),workspace_id uuid not null references workspaces(id),contact_id uuid not null references contacts(id),channel text,direction text,subject text,body text,status text,provider_id text);
 
 -- Engagement columns from 0001 and the table from 0007, used by the durable receipt regression.
 alter table public.messages add column created_at timestamptz not null default now();
