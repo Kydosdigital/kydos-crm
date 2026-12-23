@@ -38,7 +38,7 @@ export function ResponsiveSidebar({ brand, children }: { brand: ReactNode; child
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 bg-side-bg px-2 text-side-ink md:hidden">
+      <header className="app-side sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 bg-side-bg px-2 text-side-ink md:hidden">
         <button
           ref={toggleRef}
           type="button"
@@ -57,7 +57,7 @@ export function ResponsiveSidebar({ brand, children }: { brand: ReactNode; child
         id="app-sidebar"
         aria-label="Sidebar"
         onClick={(e) => { if ((e.target as HTMLElement).closest("a")) setOpenOn(null); }}
-        className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-[min(85vw,280px)] shrink-0 flex-col bg-side-bg text-side-ink shadow-2xl duration-200 md:sticky md:top-0 md:z-auto md:h-screen md:w-[248px] md:translate-x-0 md:shadow-none motion-reduce:transition-none ${open ? "translate-x-0 transition-transform" : "transition-[transform,visibility] max-md:invisible max-md:-translate-x-full"}`}
+        className={`app-side fixed inset-y-0 left-0 z-40 flex h-dvh w-[min(85vw,280px)] shrink-0 flex-col bg-side-bg text-side-ink shadow-2xl duration-200 md:sticky md:top-0 md:z-auto md:h-screen md:w-[248px] md:translate-x-0 md:shadow-none motion-reduce:transition-none ${open ? "translate-x-0 transition-transform" : "transition-[transform,visibility] max-md:invisible max-md:-translate-x-full"}`}
       >
         <button
           ref={closeRef}

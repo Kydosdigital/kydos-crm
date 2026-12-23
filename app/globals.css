@@ -2,7 +2,7 @@
 
 /*
  * Kydos CRM design tokens. See docs/DESIGN_NOTES.md.
- * Identity: warm paper ground, green-tinted ink, deep pine as the brand colour and a small lime "spark".
+ * Identity: Kydos Digital. Warm paper ground, near-black ink, deep red for actions and a gold "spark".
  * Every colour in the app comes from these variables so light and dark stay in step.
  */
 :root,
@@ -10,29 +10,29 @@
   color-scheme: light;
 
   /* Surfaces */
-  --canvas: #f5f4ef;
+  --canvas: #f7f4ef;
   --surface: #ffffff;
-  --sunken: #faf9f6;
-  --subtle: #efede6;
-  --line: #e4e1d8;
-  --line-strong: #d0ccc0;
+  --sunken: #fbf9f6;
+  --subtle: #efeae2;
+  --line: #e7e1d8;
+  --line-strong: #d3cbbf;
 
   /* Text */
-  --ink: #121816;
-  --ink-2: #3b4440;
-  --muted: #5f6965;
-  --faint: #8b948f;
+  --ink: #171717;
+  --ink-2: #3d3a35;
+  --muted: #5e5950;
+  --faint: #8c857a;
 
   /* Brand */
-  --brand: #0e5a48;
-  --brand-hover: #0a4638;
+  --brand: #8f0000;
+  --brand-hover: #5f0000;
   --on-brand: #ffffff;
-  --brand-text: #0c5544;
-  --brand-soft: #e2f0ea;
-  --brand-soft-ink: #0b4a3b;
-  --spark: #d4f25a;
-  --spark-ink: #1a2a12;
-  --ring: rgba(14, 90, 72, 0.28);
+  --brand-text: #8f0000;
+  --brand-soft: #f8eaea;
+  --brand-soft-ink: #6e0000;
+  --spark: #c99a2e;
+  --spark-ink: #171717;
+  --ring: rgba(143, 0, 0, 0.24);
 
   /* Status */
   --success-bg: #e1f3e7;
@@ -44,51 +44,53 @@
   --danger: #c0392b;
   --info-bg: #e4ecfa;
   --info-ink: #1e4c9c;
-  --neutral-bg: #eceae3;
-  --neutral-ink: #48504c;
+  --neutral-bg: #eeeae3;
+  --neutral-ink: #4c4842;
   --violet-bg: #ece8fa;
   --violet-ink: #4f36ad;
 
   /* Sidebar (dark in both themes) */
-  --side-bg: #0b1f1a;
-  --side-ink: #eaf1ed;
-  --side-muted: #93a79e;
+  --side-bg: #171717;
+  --side-ink: #ece7df;
+  --side-muted: #aaa398;
   --side-line: rgba(255, 255, 255, 0.08);
   --side-hover: rgba(255, 255, 255, 0.06);
-  --side-active: rgba(255, 255, 255, 0.11);
+  --side-active: #8f0000;
+  --side-card: #222120;
+  --side-label: #e5bd62;
 
   /* Elevation */
-  --shadow-xs: 0 1px 2px rgba(18, 24, 22, 0.05);
-  --shadow-sm: 0 1px 2px rgba(18, 24, 22, 0.04), 0 2px 6px -2px rgba(18, 24, 22, 0.06);
-  --shadow-md: 0 2px 4px rgba(18, 24, 22, 0.04), 0 12px 28px -10px rgba(18, 24, 22, 0.14);
-  --shadow-lg: 0 4px 10px rgba(18, 24, 22, 0.06), 0 28px 64px -16px rgba(18, 24, 22, 0.28);
-  --scrim: rgba(11, 20, 17, 0.45);
+  --shadow-xs: 0 1px 2px rgba(30, 20, 15, 0.05);
+  --shadow-sm: 0 1px 2px rgba(30, 20, 15, 0.04), 0 2px 6px -2px rgba(30, 20, 15, 0.06);
+  --shadow-md: 0 2px 4px rgba(30, 20, 15, 0.04), 0 12px 28px -10px rgba(30, 20, 15, 0.14);
+  --shadow-lg: 0 4px 10px rgba(30, 20, 15, 0.06), 0 28px 64px -16px rgba(30, 20, 15, 0.28);
+  --scrim: rgba(23, 20, 18, 0.45);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #0b100e;
-  --surface: #131917;
-  --sunken: #0f1513;
-  --subtle: #1b2320;
-  --line: #232c28;
-  --line-strong: #34403b;
+  --canvas: #101010;
+  --surface: #191817;
+  --sunken: #151413;
+  --subtle: #242220;
+  --line: #302d29;
+  --line-strong: #47433d;
 
-  --ink: #ecf1ee;
-  --ink-2: #c5cec9;
-  --muted: #95a29b;
-  --faint: #6c7872;
+  --ink: #f4f1ec;
+  --ink-2: #d3cdc3;
+  --muted: #a49d92;
+  --faint: #7a746a;
 
-  --brand: #cdea52;
-  --brand-hover: #dbf470;
-  --on-brand: #121d0c;
-  --brand-text: #7fd9b8;
-  --brand-soft: #14302a;
-  --brand-soft-ink: #8fe0c2;
-  --spark: #d4f25a;
-  --spark-ink: #1a2a12;
-  --ring: rgba(127, 217, 184, 0.35);
+  --brand: #a81616;
+  --brand-hover: #bd2222;
+  --on-brand: #ffffff;
+  --brand-text: #f0a39b;
+  --brand-soft: #3a1b18;
+  --brand-soft-ink: #f4b4ad;
+  --spark: #c99a2e;
+  --spark-ink: #171717;
+  --ring: rgba(240, 163, 155, 0.35);
 
   --success-bg: #12301f;
   --success-ink: #7edca6;
@@ -99,20 +101,31 @@
   --danger: #ef6f61;
   --info-bg: #14243f;
   --info-ink: #8fb7f5;
-  --neutral-bg: #222b27;
-  --neutral-ink: #b6c0ba;
+  --neutral-bg: #282623;
+  --neutral-ink: #c3bdb3;
   --violet-bg: #261f45;
   --violet-ink: #b9a7f5;
 
-  --side-bg: #070c0a;
-  --side-ink: #eaf1ed;
-  --side-muted: #8a9c94;
+  --side-bg: #0b0b0b;
+  --side-ink: #ece7df;
+  --side-muted: #9b948a;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 12px 28px -10px rgba(0, 0, 0, 0.6);
   --shadow-lg: 0 28px 64px -16px rgba(0, 0, 0, 0.75);
   --scrim: rgba(0, 0, 0, 0.6);
+}
+
+/* The user's sidebar choice (components/shell/side-switch.tsx). Scoped to the app sidebar only. */
+[data-side="light"] .app-side {
+  --side-bg: #f3eee6;
+  --side-ink: #2b2724;
+  --side-muted: #635c52;
+  --side-line: #e2dace;
+  --side-hover: rgba(30, 20, 15, 0.06);
+  --side-card: #ffffff;
+  --side-label: #75560a;
 }
 
 @theme inline {
@@ -153,18 +166,20 @@
   --color-side-line: var(--side-line);
   --color-side-hover: var(--side-hover);
   --color-side-active: var(--side-active);
+  --color-side-card: var(--side-card);
+  --color-side-label: var(--side-label);
 
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-outfit), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
-  --font-display: var(--font-display-serif), "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-display: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
 
   --shadow-xs: var(--shadow-xs);
   --shadow-sm: var(--shadow-sm);
   --shadow-md: var(--shadow-md);
   --shadow-lg: var(--shadow-lg);
 
-  --radius-control: 8px;
-  --radius-card: 12px;
+  --radius-control: 7px;
+  --radius-card: 10px;
 }
 
 @layer base {
@@ -177,9 +192,11 @@
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
-    font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+  .font-display {
+    font-weight: 600;
   }
   h1, h2, h3 {
     letter-spacing: -0.015em;
@@ -257,7 +274,7 @@
   .btn-primary {
     background: var(--brand);
     color: var(--on-brand);
-    box-shadow: var(--shadow-xs), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    box-shadow: var(--shadow-xs);
   }
   .btn-primary:hover {
     background: var(--brand-hover);
@@ -378,7 +395,7 @@
   .select {
     appearance: none;
     padding-right: 1.9rem;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b948f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238c857a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.5rem center;
     text-overflow: ellipsis;
@@ -441,7 +458,6 @@
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius-card);
-    box-shadow: var(--shadow-sm);
   }
   .well {
     background: var(--sunken);
@@ -461,10 +477,8 @@
     white-space: pre;
   }
   .eyebrow {
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .kbd {
@@ -491,10 +505,8 @@
   }
   .table th {
     padding: 0.55rem 1rem;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--muted);
     background: var(--sunken);
     border-bottom: 1px solid var(--line);
@@ -536,8 +548,8 @@
     align-items: center;
     gap: 0.3rem;
     height: 1.375rem;
-    padding: 0 0.5rem;
-    border-radius: 999px;
+    padding: 0 0.45rem;
+    border-radius: 5px;
     font-size: 0.72rem;
     font-weight: 550;
     line-height: 1;
@@ -649,7 +661,7 @@
     width: min(34rem, calc(100vw - 2rem));
     max-height: calc(100vh - 4rem);
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--radius-card);
     background: var(--surface);
     color: var(--ink);
     box-shadow: var(--shadow-lg);
@@ -665,7 +677,6 @@
   }
   dialog.modal::backdrop {
     background: var(--scrim);
-    backdrop-filter: blur(2px);
     animation: fade-in 0.18s ease-out;
   }
 

@@ -11,7 +11,7 @@ export function WorkspaceSelect({ options, value }: { options: { id: string; nam
   return (
     <div className="relative">
       <div aria-hidden className="pointer-events-none flex h-10 items-center gap-2.5 rounded-lg border border-side-line bg-side-hover px-2.5">
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/10 text-[11px] font-semibold text-side-ink">{current.slice(0, 1).toUpperCase()}</span>
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-side-hover text-[11px] font-semibold text-side-ink">{current.slice(0, 1).toUpperCase()}</span>
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-side-ink">{current}</span>
         <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-side-muted" />
       </div>

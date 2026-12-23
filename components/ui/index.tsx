@@ -18,7 +18,7 @@ export * from "./format";
 export function Page({ children, width = "default", className }: { children: ReactNode; width?: "default" | "narrow" | "full"; className?: string }) {
   // "narrow" keeps the same left edge as other pages and only limits the line length.
   return (
-    <div className={cn("animate-rise mx-auto w-full px-4 pb-16 pt-5 sm:px-6 md:px-8 md:pt-7", width === "full" ? "max-w-none" : "max-w-[1180px]", className)}>
+    <div className={cn("mx-auto w-full px-4 pb-16 pt-5 sm:px-6 md:px-8 md:pt-7", width === "full" ? "max-w-none" : "max-w-[1180px]", className)}>
       {width === "narrow" ? <div className="max-w-3xl">{children}</div> : children}
     </div>
   );
@@ -38,7 +38,7 @@ export function PageHeader({ title, description, actions, back, meta }: {
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[22px] font-semibold leading-tight text-ink">{title}</h1>
+            <h1 className="text-[20px] font-semibold leading-tight text-ink">{title}</h1>
             {meta}
           </div>
           {description && <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">{description}</p>}
@@ -115,7 +115,7 @@ export function StatusBadge({ status, label }: { status: string | null | undefin
 export function EmptyState({ icon: Icon, title, children, action, className }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
   return (
     <div className={cn("flex flex-col items-center justify-center px-6 py-12 text-center", className)}>
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-sunken text-muted shadow-xs">
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-control border border-line bg-sunken text-muted">
         <Icon className="h-5 w-5" aria-hidden />
       </div>
       <p className="text-sm font-semibold text-ink">{title}</p>
@@ -146,17 +146,10 @@ export function Stat({ label, value, hint, icon: Icon, tone }: { label: string; 
   );
 }
 
-const AVATAR_TINTS = [
-  "bg-brand-soft text-brand-soft-ink", "bg-info-bg text-info-ink", "bg-violet-bg text-violet-ink",
-  "bg-warning-bg text-warning-ink", "bg-danger-bg text-danger-ink", "bg-success-bg text-success-ink",
-];
-
-/** Initials avatar with a stable tint per name. */
+/** Initials avatar. Deliberately neutral, so colour is left to mean something (status, what is late). */
 export function Avatar({ name, size = "md", className }: { name: string; size?: "sm" | "md" | "lg"; className?: string }) {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
   return (
-    <span aria-hidden className={cn("inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold", AVATAR_TINTS[h % AVATAR_TINTS.length], size === "sm" ? "h-6 w-6 text-[10px]" : size === "lg" ? "h-12 w-12 text-base" : "h-8 w-8 text-[11px]", className)}>
+    <span aria-hidden className={cn("inline-flex shrink-0 select-none items-center justify-center rounded-full border border-line bg-subtle font-semibold text-ink-2", size === "sm" ? "h-6 w-6 text-[11px]" : size === "lg" ? "h-12 w-12 text-base" : "h-8 w-8 text-[11px]", className)}>
       {initials(name)}
     </span>
   );

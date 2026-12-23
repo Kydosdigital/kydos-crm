@@ -14,7 +14,7 @@ const day = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateS
 const METHOD: Record<string, string> = { card: "card", bank: "bank transfer", cash: "cash", cheque: "cheque", other: "other" };
 
 export function brandColour(c: string | null | undefined) {
-  return /^#[0-9a-fA-F]{6}$/.test(c ?? "") ? c! : "#0e5a48";
+  return /^#[0-9a-fA-F]{6}$/.test(c ?? "") ? c! : "#8f0000";
 }
 
 export function DocumentSheet({ ws, doc, contact, settings, payments }: { ws: Ws; doc: Doc; contact: Contact; settings: Settings; payments: Payment[] }) {

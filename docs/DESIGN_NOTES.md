@@ -4,11 +4,12 @@ How the interface is put together, so new pages stay consistent. This was a pres
 
 ## Identity
 
-- **Feel:** calm, warm and precise. A paper-coloured ground, green-tinted ink, one deep pine brand colour and a small lime "spark" used sparingly (logo, active navigation, selection).
-- **Type:** Geist for the interface, Geist Mono for code and step syntax, Instrument Serif (`font-display`) for headings on client-facing pages only (sign in, proposals, forms, approvals, payment results). App page titles stay in Geist so working screens feel quick and dense.
+- **Feel:** Kydos Digital. A paper-coloured ground, near-black ink, deep red (`#8f0000`) for actions and a gold (`#c99a2e`) "spark" used sparingly.
+- **Type:** Outfit for the interface and client-facing headings, Geist Mono for code and step syntax. Table headings and small labels use sentence case.
+- **Sidebar:** each section is a panel that folds; the current section starts open. Charcoal by default, with a light option stored as `kydos-side` in `localStorage`.
 - **Icons:** `lucide-react`, 16px in controls and navigation, always `aria-hidden` next to a text label.
 - **Tone of voice:** plain UK English, short sentences, no em dashes. Buttons say what they do ("Add contact", "Approve and send").
-- **Density:** 14px base, 13px in tables and controls, 36px controls (30px for `-sm`), 12px card radius, 8px control radius.
+- **Density:** 14px base, 13px in tables and controls, 36px controls (30px for `-sm`), 10px card radius, 7px control radius.
 
 ## Tokens (`app/globals.css`)
 
@@ -24,7 +25,7 @@ Every colour is a CSS variable, exposed to Tailwind through `@theme inline`. Use
 | Sidebar | `side-*` (dark in both themes) |
 | Elevation | `shadow-xs`, `shadow-sm`, `shadow-md`, `shadow-lg` |
 
-Themes: light is the default. `data-theme="dark"` on `<html>` switches every token; the toggle in the sidebar stores the choice in `localStorage` (`kydos-theme`) and a small inline script in `app/layout.tsx` applies it before first paint. Client-facing pages set `data-theme="light"` on their wrapper so clients always get the light, print-like look. In dark mode the primary button becomes lime with dark text, which keeps AA contrast.
+Themes: light is the default. `data-theme="dark"` on `<html>` switches every token; the toggle in the sidebar stores the choice in `localStorage` (`kydos-theme`) and a small inline script in `app/layout.tsx` applies it before first paint. Client-facing pages set `data-theme="light"` on their wrapper so clients always get the light, print-like look. In dark mode the primary button is a slightly brighter red with white text, and red text becomes a soft coral, which keeps AA contrast.
 
 Contrast: body, muted and status text pairs are chosen to meet WCAG AA on their backgrounds. `text-faint` is for decoration and placeholders only.
 

@@ -12,6 +12,7 @@ import { WorkspaceSelect } from "@/components/shell/workspace-select";
 import { CommandMenu } from "@/components/shell/command-menu";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { ResponsiveSidebar } from "@/components/shell/responsive-sidebar";
+import { SideSwitch } from "@/components/shell/side-switch";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { all, active } = await getWorkspaces();
@@ -49,6 +50,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="flex-1 overflow-y-auto px-3 pb-4 pt-2 [scrollbar-color:rgba(255,255,255,0.15)_transparent]">
           <SidebarNav counts={counts} hidden={hidden} />
         </div>
+        <SideSwitch />
         <div className="flex items-center justify-between border-t border-side-line px-3 py-2.5">
           {email && <a href="/account" title="Your account and two-factor sign-in" className="mr-2 min-w-0 flex-1 rounded-md leading-tight hover:bg-side-hover"><div className="truncate text-[12px] font-medium text-side-ink">{email}</div><div className="text-[11px] capitalize text-side-muted">{role}</div></a>}
           <form action={logout}>
